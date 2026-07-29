@@ -1,0 +1,51 @@
+# Portable CI template for GateFly.
+#
+# The pre-commit hook (.gatefly/hooks/pre-commit) can be bypassed with
+# `git commit --no-verify` — that's standard git behavior, not a gap unique
+# to this kit, but it means a local hook alone isn't a hard guarantee. This
+# is the harder one: a PR can't merge without an independent run of
+# verify.sh, on a clean checkout, that the author doesn't control.
+#
+# To adopt in a new repo: copy this file to
+# .github/workflows/gatefly-verify.yml and combine it with a
+# branch-protection rule requiring this check ("verify") to pass before
+# merge — the workflow alone doesn't block a merge without that
+# repo-settings step. See the README's "Enforcement ladder" for the exact
+# settings, INCLUDING enforce_admins — without it, an admin (or a
+# single-maintainer repo, which is most agent-driven repos) can push
+# straight to main past the gate.
+#
+# Deliberately NOT path-filtered: the gate guards all engineering work, so
+# it must run on every PR to be a meaningful required check. A path-filtered
+# required check is a footgun — GitHub blocks any PR that doesn't trigger it
+# (the check stays "pending" forever).
+#
+# Coverage choice: as written this fires on pushes/PRs to main only, which
+# leaves long-lived feature branches gated by the local hook alone until
+# they open a PR. If your agents work on long-lived branches, widen the
+# push trigger to all branches:
+#   push:
+#     branches: ['**']
+#
+# If your checks need installed dependencies (node_modules, a virtualenv),
+# add the install step before the gate — a fresh runner has none. Example
+# for a Node/TypeScript repo:
+#   - uses: actions/setup-node@v4
+#     with:
+#       node-version: '20'
+#   - run: npm ci
+
+name: GateFly Gate
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the GateFly gate
+        run: bash .gatefly/verify.sh

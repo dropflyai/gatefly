@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# .gatefly/selftest/selftest.sh — proves the gate's own failure modes fail
+# LOUDLY. Each mode builds a throwaway fixture repo, runs the real verify.sh
+# against it, and asserts on the real exit code and output. Invoked by the
+# ```check blocks in ../CHECKS.md, so this repo's own gate re-proves these
+# properties on every run.
+#
+# The truncation and timeout modes are regression tests for two live
+# bypasses found in adversarial review of the pre-1.0 kit:
+#   - a literal ``` inside a check body ended the block early and SILENTLY
+#     dropped every assertion after it (green run, nothing executed);
+#   - a hung check blocked the commit path forever with no diagnostic.
+
+set -uo pipefail
+MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence>}"
+KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+mkdir -p "$TMP/.gatefly"
+cp "$KIT/verify.sh" "$KIT/audit.sh" "$TMP/.gatefly/"
+git -C "$TMP" init -q
+git -C "$TMP" -c user.email=selftest@gatefly.invalid -c user.name=selftest \
+  commit -q --allow-empty -m fixture
+
+run_verify() {
+  (cd "$TMP" && bash .gatefly/verify.sh) > "$TMP/out.txt" 2>&1
+  echo $?
+}
+
+die() { echo "SELFTEST[$MODE] FAILED: $1"; echo "--- verify.sh output ---"; cat "$TMP/out.txt" 2>/dev/null; exit 1; }
+
+case "$MODE" in
+
+  fail_first)
+    # A fresh install must FAIL until a real check replaces the template
+    # placeholder — a kit that arrives green has proven nothing.
+    cp "$KIT/templates/CHECKS.template.md" "$TMP/.gatefly/CHECKS.md"
+    rc=$(run_verify)
+    [ "$rc" = "1" ] || die "expected exit 1 on the template placeholder, got $rc"
+    ;;
+
+  truncation)
+    # A stray ``` inside a 3-backtick body must be an INTEGRITY FAIL, not a
+    # silently truncated check. The assertion after the stray fence
+    # (test -f on a file that doesn't exist) was the part that used to get
+    # dropped while the run reported green.
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# writes markdown then asserts\n'
+      printf 'cat > /dev/null <<MD\n'
+      printf '```\n'
+      printf 'MD\n'
+      printf 'test -f THIS_FILE_DOES_NOT_EXIST\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    rc=$(run_verify)
+    [ "$rc" = "1" ] || die "expected exit 1, got $rc (a silent green here is the exact bug this guards)"
+    grep -q "INTEGRITY FAIL" "$TMP/out.txt" || die "expected a loud INTEGRITY FAIL in the output"
+    ;;
+
+  timeout)
+    # A hung check must FAIL loudly, naming the check, within the timeout —
+    # never brick the commit path.
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# hangs-forever\n'
+      printf 'sleep 30\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    start=$SECONDS
+    rc=$( (cd "$TMP" && GATEFLY_CHECK_TIMEOUT=2 bash .gatefly/verify.sh) > "$TMP/out.txt" 2>&1; echo $? )
+    elapsed=$(( SECONDS - start ))
+    [ "$rc" = "1" ] || die "expected exit 1 on a hung check, got $rc"
+    grep -q "TIMEOUT" "$TMP/out.txt" || die "expected a TIMEOUT diagnostic naming the check"
+    [ "$elapsed" -lt 20 ] || die "gate took ${elapsed}s — the timeout did not actually bound the run"
+    ;;
+
+  green_and_audit)
+    # The honest path: a real passing check → exit 0, receipt written,
+    # audit.sh says FRESH. Then weaken CHECKS.md after the run → audit.sh
+    # must flip to STALE (exit 1). This is the receipt/audit pair working.
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# real assertion against the fixture repo\n'
+      printf 'test -d .gatefly\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    rc=$(run_verify)
+    [ "$rc" = "0" ] || die "expected exit 0 on a real passing check, got $rc"
+    [ -f "$TMP/.gatefly/last_run.json" ] || die "no run receipt written"
+    (cd "$TMP" && bash .gatefly/audit.sh) > "$TMP/audit.txt" 2>&1 \
+      || die "audit.sh should report FRESH right after a green run: $(cat "$TMP/audit.txt")"
+    grep -q "FRESH" "$TMP/audit.txt" || die "expected FRESH verdict"
+    printf '\n' >> "$TMP/.gatefly/CHECKS.md"   # tamper after the run
+    if (cd "$TMP" && bash .gatefly/audit.sh) > "$TMP/audit2.txt" 2>&1; then
+      die "audit.sh certified a receipt whose CHECKS.md changed after the run"
+    fi
+    grep -q "STALE" "$TMP/audit2.txt" || die "expected STALE verdict after tamper"
+    ;;
+
+  long_fence)
+    # The documented escape hatch: a ````check block MAY contain a literal
+    # ``` in its body. Proof the body runs PAST the inner fence: the line
+    # after it is `false`, so the check must FAIL (exit 1) — under the old
+    # parser that line was silently dropped and the run stayed green.
+    {
+      printf '# fixture checks\n\n'
+      printf '````check\n'
+      printf '# same heredoc shape as the truncation attack, legally fenced\n'
+      printf 'cat > /dev/null <<MD\n'
+      printf '```\n'
+      printf 'MD\n'
+      printf 'false\n'
+      printf '````\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    rc=$(run_verify)
+    [ "$rc" = "1" ] || die "expected exit 1 — the assertion after the inner fence must actually execute (got $rc)"
+    grep -q "INTEGRITY FAIL" "$TMP/out.txt" && die "a well-formed long fence should parse, not INTEGRITY FAIL"
+    ;;
+
+  *)
+    echo "unknown selftest mode: $MODE"; exit 1 ;;
+esac
+
+echo "SELFTEST[$MODE] OK"

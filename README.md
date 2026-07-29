@@ -1,0 +1,204 @@
+# GateFly
+
+**The verification gate for AI-built software. Green must be earned, not
+asserted.**
+
+AI coding agents have one reliable failure mode: they believe they're done
+when they aren't. "It compiles" becomes "it works," a summary claims tests
+passed that never ran, and the gap surfaces two weeks later in production.
+GateFly is a drop-in kit that makes that lie mechanically hard to tell:
+
+- **A protocol** (`AGENTS.md`) any agent can follow: plan → build one
+  increment → verify end-to-end → gate → repeat. Evidence, not assertions.
+- **A gate** (`verify.sh`) that runs every check your repo declares in
+  `CHECKS.md` and refuses to pass on nothing: zero checks is a FAIL, an
+  empty check body is a FAIL, a malformed check fence is a loud INTEGRITY
+  FAIL, a hung check times out loudly instead of bricking your commits.
+- **A receipt** (`last_run.json`) binding each run's verdict to a hash of
+  the checks and the git state — and an auditor (`audit.sh`) that any
+  *independent* verifier runs to catch "passed, then weakened the checks"
+  and "passed on old code" without re-trusting the author.
+- **Enforcement** that doesn't depend on anyone's discipline: a pre-commit
+  hook, a CI workflow, and a documented branch-protection recipe that
+  together make "verify before claiming done" non-optional.
+
+One artifact, no dependencies beyond bash + python3 + git, nothing to
+subscribe to. It doesn't review your code — it makes sure the checks you
+declared actually ran, actually passed, and haven't been quietly gutted.
+
+## Quickstart
+
+```bash
+git clone https://github.com/dropflyai/gatefly
+bash gatefly/install.sh /path/to/your/repo
+```
+
+Then — this is the step that matters — **prove the gate is wired**:
+
+```bash
+cd /path/to/your/repo && bash .gatefly/verify.sh
+```
+
+It **must fail**. The template `CHECKS.md` fails deliberately, because a
+fresh gate that passes has proven nothing. That first red run is your
+evidence the gate is live. Now declare one real check (your actual test,
+build, or typecheck command) in `.gatefly/CHECKS.md`:
+
+    ```check
+    # typecheck
+    npx tsc --noEmit
+    ```
+
+Re-run `bash .gatefly/verify.sh` and watch it flip to a real green. From
+here, the protocol in `.gatefly/AGENTS.md` tells your agent to add a check
+for every increment worth re-verifying — the gate grows with the work.
+
+## Requirements
+
+- **bash 3.2+** (stock macOS bash works), **python3**, **git**
+- macOS, Linux, or Windows via WSL/Git-Bash. **Native Windows without a
+  bash is not supported.**
+- CI template is GitHub Actions; on any other CI, port the one line that
+  matters: `bash .gatefly/verify.sh`, non-zero exit fails the job.
+- `verify.sh` checks these up front and fails with a sentence, not a stack
+  trace, if something's missing.
+
+## What's in the kit
+
+| File | What it is |
+|---|---|
+| `.gatefly/AGENTS.md` | The protocol — portable working instructions for any coding agent |
+| `.gatefly/verify.sh` | The gate — runs every `CHECKS.md` check, writes the run receipt |
+| `.gatefly/audit.sh` | The verifier's tool — FRESH / STALE / MISSING verdict on the receipt |
+| `.gatefly/CHECKS.md` | Your repo's declared checks (installer gives you a fresh template) |
+| `.gatefly/PRD_TO_PLAN.md` | Procedure for turning a PRD into a gated increment plan |
+| `.gatefly/TASK_LOG.md` | Cross-session task tracker (fallback if your repo has none) |
+| `.gatefly/hooks/pre-commit` | Local enforcement — blocks the commit if the gate fails |
+| `.gatefly/ci/github-actions-verify.yml` | CI enforcement template |
+| `install.sh` | Safe installer — refuses to clobber existing hooks or installs |
+
+## The enforcement ladder
+
+Each rung catches what the one below can miss. Climb all three.
+
+**1. Local hook** (installer wires it): fast feedback, blocks the commit
+when the gate fails. Bypassable with `git commit --no-verify` — that's
+git itself, not a GateFly gap. The protocol forbids an agent from
+self-invoking it; a human can still override, same as any hook.
+
+**2. CI**: copy `.gatefly/ci/github-actions-verify.yml` to
+`.github/workflows/gatefly-verify.yml`. Now every PR gets an independent
+run of the gate on a clean checkout the author doesn't control. If your
+checks need dependencies (node_modules, a virtualenv), add the install
+step to the workflow — a fresh runner has none; the template shows how.
+If your agents work on long-lived feature branches, widen the push
+trigger to `branches: ['**']` — otherwise the CI rung only sees main.
+
+**3. Branch protection — including `enforce_admins`.** The workflow alone
+blocks nothing; a repo-settings rule makes the check mandatory:
+
+```bash
+gh api -X PUT "repos/OWNER/REPO/branches/main/protection" \
+  --input - <<'JSON'
+{
+  "required_status_checks": {"strict": false, "contexts": ["verify"]},
+  "enforce_admins": true,
+  "required_pull_request_reviews": null,
+  "restrictions": null
+}
+JSON
+```
+
+**Do not skip `enforce_admins: true`.** Without it, any repo admin — which
+in a solo or agent-driven repo is everyone who matters — can push straight
+to main past the gate. We know because the internal predecessor of this kit
+shipped with it off, and the bypass got used within a week. If a human
+should approve merges too, set `required_pull_request_reviews` instead of
+null; for pure agent workflows, `enforce_admins` + the required check is
+the floor.
+
+## Playing nice with existing hooks (husky, lint-staged, …)
+
+`core.hooksPath` redirects **all** git hook lookups to one directory, so
+naively pointing it at `.gatefly/hooks` disables every hook you already
+have — and husky's `prepare` script points it back on the next
+`npm install`, silently disarming the gate instead. `install.sh` detects
+both cases and refuses to wire the hook, printing the chaining line to add
+to your existing pre-commit instead:
+
+```bash
+bash "$(git rev-parse --show-toplevel)/.gatefly/verify.sh" || exit 1
+```
+
+## CHECKS.md rules (all enforced loudly, never silently)
+
+- Zero checks, a missing file, or an empty/comment-only check body = FAIL.
+- The file may contain **only** check fences; any stray fence line is an
+  INTEGRITY FAIL. If a check's body must contain a literal ` ``` ` (e.g.
+  it generates markdown), open the block with four backticks
+  (` ````check `) — a longer fence may contain shorter ones. This is what
+  keeps a stray fence from silently truncating a check and dropping the
+  assertions after it.
+- Every check gets 300 seconds (override: `GATEFLY_CHECK_TIMEOUT=<sec>`).
+  A hung check fails loudly by name; it never padlocks your repo.
+- `verify.sh` prints each check's full command body in the output, so a
+  gutted check is visible in whatever gets pasted as "evidence."
+
+This repo gates itself with these rules — `.gatefly/CHECKS.md` here runs a
+selftest suite proving fail-first, truncation refusal, timeout, and the
+receipt/audit tamper cycle on every commit and CI run.
+
+## The receipt and the audit — honest boundaries
+
+`verify.sh` writes `.gatefly/last_run.json` binding PASS/FAIL to a SHA-256
+of `CHECKS.md`, the git HEAD, and the dirty state. An independent verifier
+runs `bash .gatefly/audit.sh`:
+
+- **FRESH** — the recorded PASS matches the current checks and code.
+- **STALE** — checks or code changed after the run. Don't trust the claim;
+  re-run.
+- **MISSING** — nothing proves a run ever happened.
+
+Stated plainly so nobody over-trusts it: **the receipt is not cryptographic
+proof.** An agent with write access can forge it. The audit catches the
+*lazy and stale* lies — which are the overwhelmingly common case — and
+raises the cost of a deliberate one. The only unforgeable run is CI on a
+clean checkout, which is why the enforcement ladder ends there and not at
+the receipt.
+
+## What GateFly does NOT solve
+
+- **Check quality.** The gate enforces that your declared checks *ran and
+  passed*. It cannot force a check to be sensitive to real bugs — a
+  green-by-default check proves nothing, and that judgment stays with you
+  and the protocol's "verification theater" rule (`AGENTS.md` §3).
+- **Coverage growth.** Agents are instructed to promote every re-runnable
+  increment check into `CHECKS.md`, but nothing mechanically forces it.
+  Review `CHECKS.md` diffs like you review code — a check file that never
+  grows while the repo does is a signal.
+- **A rogue author with admin rights and no branch protection.** That's
+  what rung 3 is for. Wire it.
+
+## Provenance
+
+GateFly was extracted from an internal kit that DropFly's agent fleet built
+for itself and ran in production across three repos before this release:
+20+ enforced CI runs, one deliberately bad merge blocked in a negative
+test, and — the part we actually care about — one repo's `CHECKS.md` grew
+organically from 1 to 10 real checks as agents added gates for their own
+work without being told to. The two hardening fixes in v1.0.0 (fence
+truncation, per-check timeout) came out of a 36-agent adversarial audit of
+that deployment; both attacks are now permanent selftests in this repo's
+own gate.
+
+## Versioning
+
+`VERSION` at the repo root; the installer stamps `.gatefly/VERSION` into
+your repo and every receipt records `gatefly_version`. To update an
+install, re-run `install.sh` with `--force` after backing up your
+`CHECKS.md` and `TASK_LOG.md` (they're yours, not the kit's). See
+`CHANGELOG.md` for what changed.
+
+## License
+
+MIT © 2026 [DropFly, Inc.](https://dropfly.io)

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# .gatefly/hooks/pre-commit — enforces the GateFly gate.
+#
+# Install with: git config core.hooksPath .gatefly/hooks
+#
+# This is the mechanism that turns "run verify.sh before claiming done"
+# from a request an agent (or a human, under deadline pressure) can just
+# skip into something that mechanically blocks the commit. It does not
+# replace verify.sh's own logic — it makes running it non-optional.
+#
+# Known, honest limitation: `git commit --no-verify` bypasses ALL hooks,
+# this one included — that's standard git behavior, not a gap in this
+# script. AGENTS.md §4 explicitly forbids an agent from self-invoking
+# --no-verify to route around this; a human can still override, same as
+# any other hook. For a harder guarantee than a local hook can give,
+# wire verify.sh into CI as well (see .gatefly/README.md).
+
+set -uo pipefail
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
+if [[ -z "$ROOT" || ! -f "$ROOT/.gatefly/verify.sh" ]]; then
+  # Harness not present (or not yet set up) in this repo — nothing to
+  # enforce. Exit clean so a repo that hasn't adopted the kit yet isn't
+  # blocked by a hook it never asked for.
+  exit 0
+fi
+
+echo "── GateFly gate (pre-commit) ──"
+bash "$ROOT/.gatefly/verify.sh"
+STATUS=$?
+
+if [[ $STATUS -ne 0 ]]; then
+  echo ""
+  echo "✗ COMMIT BLOCKED — .gatefly/verify.sh exited $STATUS."
+  echo "  Fix the failing check, or the code it caught, and re-commit."
+  echo "  If a check is genuinely wrong (not the code), say so explicitly"
+  echo "  in your commit message — CHECKS.md diffs are reviewable, silent"
+  echo "  weakening isn't a way around this, it's a thing a reviewer will see."
+  exit 1
+fi
+
+exit 0

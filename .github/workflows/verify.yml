@@ -1,0 +1,16 @@
+# GateFly gates itself — on every branch, not just main, so feature-branch
+# work is covered too (the coverage gap the internal audit flagged).
+name: GateFly Gate
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the GateFly gate
+        run: bash .gatefly/verify.sh

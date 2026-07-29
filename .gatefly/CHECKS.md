@@ -1,0 +1,56 @@
+# Checks — gatefly (this repo gates itself)
+
+`.gatefly/verify.sh` reads this file and runs every declared check from the
+repo root. This is GateFly's OWN gate: the selftests below re-prove, on every
+commit and every CI run, that the gate's failure modes fail loudly — fresh
+installs fail-first, fence truncation is refused, hung checks time out, and
+the receipt/audit pair detects tampering.
+
+Adopters: do NOT copy this file — `install.sh` gives you a fresh
+`CHECKS.md` from `templates/CHECKS.template.md`. These checks are only
+meaningful in the gatefly repo itself.
+
+```check
+# bash-syntax: every shipped script parses
+bash -n .gatefly/verify.sh
+bash -n .gatefly/audit.sh
+bash -n .gatefly/hooks/pre-commit
+bash -n .gatefly/selftest/selftest.sh
+bash -n install.sh
+```
+
+```check
+# selftest fail-first: a fresh install (template placeholder) must FAIL
+bash .gatefly/selftest/selftest.sh fail_first
+```
+
+```check
+# selftest truncation: stray fence in a body = loud INTEGRITY FAIL, never silent green
+bash .gatefly/selftest/selftest.sh truncation
+```
+
+```check
+# selftest timeout: a hung check fails loudly within GATEFLY_CHECK_TIMEOUT
+bash .gatefly/selftest/selftest.sh timeout
+```
+
+```check
+# selftest receipt+audit: green run -> FRESH; tampered CHECKS.md -> STALE
+bash .gatefly/selftest/selftest.sh green_and_audit
+```
+
+```check
+# selftest long-fence: ````check bodies may contain literal ``` and still fully execute
+bash .gatefly/selftest/selftest.sh long_fence
+```
+
+```check
+# root AGENTS.md stays byte-identical to the kit's copy
+diff -q AGENTS.md .gatefly/AGENTS.md
+```
+
+```check
+# VERSION is stamped and the CHANGELOG has an entry for it
+test -s VERSION
+grep -q "^## v$(cat VERSION)" CHANGELOG.md
+```
