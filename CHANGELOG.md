@@ -5,6 +5,28 @@ The installed kit records its version in `.gatefly/VERSION`, and every run
 receipt (`last_run.json`) carries `gatefly_version` — compare yours against
 this file to know if a fix exists that you don't have.
 
+## v1.2.0 — 2026-08-26
+
+**Attested receipts — the receipt's documented weakness, closed at the CI
+rung.** The README has always said a local receipt is forgeable and only CI
+is unforgeable; now the CI run produces a receipt you can prove came from
+CI:
+
+- Both workflows (this repo's and the adopter template) upload the run's
+  `last_run.json` as a `gatefly-receipt` artifact and sign it with GitHub's
+  build-provenance attestation (`actions/attest-build-provenance`).
+  Verification is two commands (`gh run download` + `gh attestation
+  verify`) documented in the README. A tampered receipt fails verification;
+  a forged one has no attestation.
+- Failed runs attest too — an attested FAIL is honest evidence. Attestation
+  is skipped on `pull_request` events (fork PRs have no OIDC token) and on
+  plans without attestations; the two steps are deletable without touching
+  the gate.
+- Receipts written in CI now record the producing run
+  (`ci.{repo,run_id,run_attempt,workflow}`), and a FRESH verdict from
+  `audit.sh` on such a receipt prints the exact verify commands to escalate
+  FRESH to unforgeable.
+
 ## v1.1.0 — 2026-08-26
 
 Trust-hardening release, driven by an external-style audit of the public

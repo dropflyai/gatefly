@@ -122,6 +122,16 @@ def write_receipt(result, passed, failed, checks_text):
             "git_head": head,
             "git_dirty": bool(dirty) if dirty is not None else None,
             "worktree_sha256": worktree_sha256(),
+            # When the gate runs in GitHub Actions, record which run — so a
+            # downloaded receipt can be correlated with the workflow run
+            # that attested it (see README: attested receipts).
+            "ci": ({
+                "provider": "github",
+                "repo": os.environ.get("GITHUB_REPOSITORY"),
+                "run_id": os.environ.get("GITHUB_RUN_ID"),
+                "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+                "workflow": os.environ.get("GITHUB_WORKFLOW"),
+            } if os.environ.get("GITHUB_RUN_ID") else None),
         }
         with open(receipt_path, "w") as fh:
             json.dump(receipt, fh, indent=2)
