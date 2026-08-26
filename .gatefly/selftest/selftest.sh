@@ -12,7 +12,7 @@
 #   - a hung check blocked the commit path forever with no diagnostic.
 
 set -uo pipefail
-MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence|dirty_drift|doctor>}"
+MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence|dirty_drift|doctor|trend>}"
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 LOG="$(mktemp -d)"
@@ -224,6 +224,69 @@ case "$MODE" in
     (cd "$TMP" && bash .gatefly/doctor.sh) > "$LOG/doc3.txt" 2>&1
     [ "$?" = "1" ] || die "doctor blessed an install still carrying the template placeholder"
     grep -q "template placeholder" "$LOG/doc3.txt" || die "expected the placeholder to be named"
+    ;;
+
+  trend)
+    # The coverage report must distinguish "the repo grew and the checks
+    # didn't" from "the checks kept pace" — and must never fail a build.
+    cp "$KIT/trend.sh" "$TMP/.gatefly/"
+    fixture_commit() {
+      git -C "$TMP" add -A
+      git -C "$TMP" -c user.email=selftest@gatefly.invalid -c user.name=selftest \
+        commit -q -m "$1"
+    }
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# real\n'
+      printf 'test -d .gatefly\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    fixture_commit "declare a check"
+
+    # Repo grows, CHECKS.md does not.
+    for i in 1 2 3; do
+      printf 'line %s\n%s\n' "$i" "$(printf 'x%.0s' $(seq 1 40))" > "$TMP/src$i.txt"
+      fixture_commit "grow the repo $i"
+    done
+
+    out="$(cd "$TMP" && GATEFLY_TREND_LINES=3 GATEFLY_TREND_COMMITS=99 bash .gatefly/trend.sh)"
+    rc=$?
+    [ "$rc" = "0" ] || die "trend.sh must never fail a build; got exit $rc"
+    printf '%s' "$out" | grep -q "SIGNAL:" \
+      || die "expected a SIGNAL when the repo grew and CHECKS.md did not:\n$out"
+
+    # The threshold must actually be READ, not decorative: same history,
+    # a threshold above the churn, no signal.
+    out_hi="$(cd "$TMP" && GATEFLY_TREND_LINES=999999 GATEFLY_TREND_COMMITS=999999 bash .gatefly/trend.sh)"
+    printf '%s' "$out_hi" | grep -q "keeping pace" \
+      || die "a threshold above the churn should NOT signal (is the threshold read?):\n$out_hi"
+
+    # The checks catch up: the signal must clear.
+    printf '\n```check\n# another real check\ntest -f .gatefly/CHECKS.md\n```\n' \
+      >> "$TMP/.gatefly/CHECKS.md"
+    fixture_commit "grow the checks"
+    out2="$(cd "$TMP" && GATEFLY_TREND_LINES=3 GATEFLY_TREND_COMMITS=99 bash .gatefly/trend.sh)"
+    printf '%s' "$out2" | grep -q "keeping pace" \
+      || die "after CHECKS.md grew, the signal should clear:\n$out2"
+    printf '%s' "$out2" | grep -q "checks declared now .............. 2" \
+      || die "expected 2 declared checks after growth:\n$out2"
+
+    # Churn inside .gatefly/ is the KIT changing, not the repo it guards.
+    # From the just-cleared state, a LARGE kit-only commit must still read
+    # as "keeping pace" — otherwise editing the gate would look like the
+    # guarded code had grown, and every kit upgrade would cry wolf.
+    seq 1 60 | sed 's/^/kit line /' > "$TMP/.gatefly/PRD_TO_PLAN.md"
+    fixture_commit "edit the kit only, heavily"
+    out_kit="$(cd "$TMP" && GATEFLY_TREND_LINES=3 GATEFLY_TREND_COMMITS=99 bash .gatefly/trend.sh)"
+    printf '%s' "$out_kit" | grep -q "keeping pace" \
+      || die "60 lines of KIT-only churn was counted as repo growth:\n$out_kit"
+
+    # Markdown mode must emit a table and the advisory disclaimer.
+    out_md="$(cd "$TMP" && bash .gatefly/trend.sh --markdown)"
+    printf '%s' "$out_md" | grep -q "GateFly — check coverage" || die "markdown mode lost its heading"
+    printf '%s' "$out_md" | grep -q "never fails a build" \
+      || die "markdown mode must state that this is advisory"
     ;;
 
   *)

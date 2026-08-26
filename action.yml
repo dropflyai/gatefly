@@ -33,6 +33,15 @@ inputs:
     description: Artifact name for the uploaded receipt.
     required: false
     default: 'gatefly-receipt'
+  coverage-report:
+    description: >-
+      Write the check-coverage trend to the job summary — how much the repo
+      has moved since CHECKS.md last changed. Advisory only: it never fails
+      the job. Needs real git history, so pair it with
+      `actions/checkout` `fetch-depth: 0`; on a shallow clone it says so
+      instead of reporting zeros.
+    required: false
+    default: 'false'
   attest:
     description: >-
       Sign the receipt with build-provenance attestation, making it
@@ -95,6 +104,18 @@ runs:
             print("passed=")
             print("failed=")
         PY
+
+    # Advisory, and deliberately never able to fail the job: `|| true`
+    # covers even a broken report. Coverage growth is a judgment call, and
+    # a floor you can satisfy with a green-by-default check is worse than
+    # no floor — so this informs the reviewer and stops there.
+    - if: ${{ always() && inputs.coverage-report == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        if [ -f .gatefly/trend.sh ]; then
+          bash .gatefly/trend.sh --markdown >> "$GITHUB_STEP_SUMMARY" || true
+        fi
 
     - if: ${{ always() && inputs.upload-receipt == 'true' }}
       uses: actions/upload-artifact@v7
