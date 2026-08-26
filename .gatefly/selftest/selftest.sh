@@ -12,7 +12,7 @@
 #   - a hung check blocked the commit path forever with no diagnostic.
 
 set -uo pipefail
-MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence|dirty_drift|doctor|trend>}"
+MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence|dirty_drift|doctor|trend|every_line>}"
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 LOG="$(mktemp -d)"
@@ -287,6 +287,41 @@ case "$MODE" in
     printf '%s' "$out_md" | grep -q "GateFly — check coverage" || die "markdown mode lost its heading"
     printf '%s' "$out_md" | grep -q "never fails a build" \
       || die "markdown mode must state that this is advisory"
+    ;;
+
+  every_line)
+    # EVERY line of a check body counts, not just the last. Before v2.0.0
+    # bodies ran as `bash -c`, so `false` followed by anything successful
+    # reported PASS — including in this repo's own bash-syntax check.
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# first line fails, last line succeeds\n'
+      printf 'false\n'
+      printf 'true\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    rc=$(run_verify)
+    [ "$rc" = "1" ] || die "a body whose FIRST line fails reported pass (exit $rc) — the masking bug is back"
+    grep -q "0 passed, 1 failed" "$LOG/out.txt" \
+      || die "expected the check to be counted as failed:\n$(cat "$LOG/out.txt")"
+
+    # The other half of the contract: legitimate bodies must NOT start
+    # failing. These are the idioms that -u and pipefail would break, and
+    # breaking them would teach people to bypass the gate — so they are
+    # asserted, not assumed.
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# guarded miss, optional var, and a pipe into head\n'
+      printf 'grep -q ZZZ_DOES_NOT_EXIST .gatefly/CHECKS.md || echo "handled, not fatal"\n'
+      printf 'echo "optional=${GATEFLY_NOT_SET_ANYWHERE:-}"\n'
+      printf 'yes | head -2 > /dev/null\n'
+      printf 'true\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    rc=$(run_verify)
+    [ "$rc" = "0" ] || die "a legitimate body failed (exit $rc) — over-strict flags cause false failures:\n$(cat "$LOG/out.txt")"
     ;;
 
   *)
