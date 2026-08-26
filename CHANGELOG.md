@@ -5,6 +5,70 @@ The installed kit records its version in `.gatefly/VERSION`, and every run
 receipt (`last_run.json`) carries `gatefly_version` — compare yours against
 this file to know if a fix exists that you don't have.
 
+## v2.0.0 — 2026-08-26
+
+**Two ways this gate could report green on code it never ran. Both are
+closed. Both were present in v1.0.0.** They were found by an adversarial
+three-judge review commissioned against the project's own release, and
+neither was caught by the 13 checks the repo gates itself with — a fact
+worth more than the fixes.
+
+### BREAKING — a check body's every line now counts
+
+Bodies ran as `bash -c body`, so bash reported only the **last** line's exit
+status. `false` followed by `true` was a PASS. This hit GateFly itself: its
+`bash-syntax: every shipped script parses` check runs `bash -n` on five
+scripts, and only the fifth decided the verdict — a syntax error in
+`verify.sh` passed its own gate. Bodies now run under `bash -e`.
+
+*Migration:* a body that relied on continuing past a failing line now fails
+at that line. That is the point; split independent assertions into separate
+checks, or guard the ones that may legitimately fail (`cmd || true`).
+
+Flags were chosen by measurement: `-o pipefail` turns the everyday
+`cmd | head` into exit 141 (SIGPIPE) and `-u` fails a body echoing an
+optional variable. Both would fail correct checks, and a gate that cries
+wolf teaches people to bypass it, so strictness stops where correctness
+stops. Pipelines keep standard shell semantics.
+
+### BREAKING — the hook no longer certifies an index it didn't verify
+
+Git commits the **index**; the hook ran the gate against the **working
+tree**. Staging a broken file and fixing it on disk produced a green gate
+and a broken commit:
+
+```
+echo 'exit 1' > t.sh && git add t.sh   # stage broken
+echo 'exit 0' > t.sh                   # fix only on disk
+git commit                             # ✓ gate passed — HEAD has exit 1
+```
+
+When the working tree and index differ, the hook now **refuses**, names the
+files, and offers three deliberate ways forward: stage everything, stash
+your WIP yourself, or `GATEFLY_ALLOW_DIRTY=1` to run against the working
+tree with the result explicitly labelled as not certifying the commit.
+
+*It does not stash for you, by design.* The first attempt at this fix did,
+and destroyed an on-disk edit in testing — the stash was consumed and the
+user's fix survived only as a dangling commit. Doing it safely is more
+machinery than a hook should own; refusing is the honest failure. The
+selftest asserts, byte for byte, that the hook modifies nothing.
+
+*Migration:* commit with everything staged (already the normal agent flow),
+or set `GATEFLY_ALLOW_DIRTY=1` knowingly. `AGENTS.md` §4 forbids an agent
+from setting it for itself, as with `--no-verify`.
+
+### Checks: 13 → 15
+
+- `every_line` — bite-proven **both** directions: reverting to `bash -c`
+  fails it, and over-correcting to `-euo pipefail` fails it too. The second
+  assertion exists so nobody later "hardens" this into a false-failure
+  machine.
+- `staged_only` — the original reproduction refuses; the escape hatch works
+  and says what it means; a fully-staged bad commit is blocked and a good
+  one passes; and the working tree is byte-identical afterwards. Bite-proven
+  against the v1.0.0 hook and against a "helpful" stashing variant.
+
 ## v1.5.0 — 2026-08-26
 
 - **`bash .gatefly/trend.sh` — the check-coverage signal, measured instead

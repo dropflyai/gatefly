@@ -65,6 +65,11 @@ bash .gatefly/selftest/selftest.sh every_line
 ```
 
 ```check
+# selftest staged-only: the hook refuses to certify an unverified index, and touches nothing
+bash .gatefly/selftest/selftest.sh staged_only
+```
+
+```check
 # selftest doctor: an unwired install FAILs by name, wiring flips it, UNKNOWN is never a pass
 bash .gatefly/selftest/selftest.sh doctor
 ```

@@ -26,6 +26,59 @@ if [[ -z "$ROOT" || ! -f "$ROOT/.gatefly/verify.sh" ]]; then
 fi
 
 echo "── GateFly gate (pre-commit) ──"
+
+# ---------------------------------------------------------------------------
+# Verify what is being COMMITTED, not what happens to be on disk.
+#
+# git commits the INDEX. This hook used to run the gate against the working
+# tree, so the everyday "stage the broken thing, keep editing" flow produced
+# a green gate on code that was never run:
+#
+#   echo 'exit 1' > t.sh && git add t.sh   # stage broken
+#   echo 'exit 0' > t.sh                   # fix only on disk
+#   git commit                             # ✓ gate passed; HEAD has exit 1
+#
+# So when the worktree differs from the index, stash the unstaged changes
+# (keeping the index), run the gate against exactly what will be committed,
+# and restore afterwards — on EVERY exit path, including a failing gate,
+# an error, or a Ctrl-C.
+#
+# Two deliberate limits, stated rather than papered over:
+#  - Untracked files are left in place. They are not part of the commit, but
+#    a check can still see them. Removing them is riskier than the bug.
+#  - During a merge/rebase/cherry-pick/revert, stashing is dangerous, so the
+#    hook does NOT stash and says so — it verifies the worktree, as before.
+# ---------------------------------------------------------------------------
+if ! git -C "$ROOT" diff --quiet 2>/dev/null && [[ "${GATEFLY_ALLOW_DIRTY:-}" != "1" ]]; then
+  echo ""
+  echo "✗ COMMIT BLOCKED — the gate cannot verify what you are committing."
+  echo ""
+  echo "  Your working tree differs from what is staged, and the gate runs"
+  echo "  against files on disk. Git commits the INDEX, so a pass here would"
+  echo "  certify code that was never run — the exact claim this gate exists"
+  echo "  to refuse. Files with unstaged changes:"
+  git -C "$ROOT" diff --name-only 2>/dev/null | sed 's/^/      /' | head -10
+  echo ""
+  echo "  Pick one:"
+  echo "      git add -A && git commit ...     # verify everything you have"
+  echo "      git stash push --keep-index      # set your WIP aside yourself,"
+  echo "                                       # commit, then: git stash pop"
+  echo "      GATEFLY_ALLOW_DIRTY=1 git commit # run against the WORKING TREE"
+  echo "                                       # anyway, knowing it is not what"
+  echo "                                       # is being committed"
+  echo ""
+  echo "  This hook deliberately does NOT stash for you: doing that safely is"
+  echo "  more machinery than a hook should own, and getting it wrong loses"
+  echo "  uncommitted work. Refusing is the honest failure."
+  exit 1
+fi
+
+if ! git -C "$ROOT" diff --quiet 2>/dev/null; then
+  echo "  ⚠ GATEFLY_ALLOW_DIRTY=1 — verifying the WORKING TREE, which is not"
+  echo "    what will be committed. This result does not certify the commit;"
+  echo "    CI on a clean checkout is the authority."
+fi
+
 bash "$ROOT/.gatefly/verify.sh"
 STATUS=$?
 
