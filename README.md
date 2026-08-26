@@ -29,6 +29,28 @@ One artifact, no dependencies beyond bash + python3 + git, nothing to
 subscribe to. It doesn't review your code — it makes sure the checks you
 declared actually ran, actually passed, and haven't been quietly gutted.
 
+## Is this for you?
+
+**Built for repos where AI agents write and commit code** — solo builders
+running agents, teams whose PRs are increasingly agent-authored, and anyone
+who has read a confident summary that turned out to be wrong. That's the
+case GateFly is shaped around: the author of the claim and the author of
+the code are the same non-human party, and neither gets to grade itself.
+
+You'll get the most out of it if any of these are true:
+
+- An agent can commit in your repo, and you're relying on it to tell you
+  the tests passed.
+- You review agent work by reading its summary more often than by re-running
+  its checks.
+- Your repo has real checks but nothing forces them to run before "done."
+
+**You may not need it if** your repo is human-authored with required CI
+checks already enforced on a protected branch — you have rungs 2 and 3
+already, and GateFly's remaining value is the fail-first discipline, the
+receipt/audit pair, and the agent protocol rather than the enforcement
+itself. Take the parts you want; it's MIT.
+
 ## Quickstart
 
 ```bash
@@ -82,6 +104,7 @@ for every increment worth re-verifying — the gate grows with the work.
 | `.gatefly/TASK_LOG.md` | Cross-session task tracker (fallback if your repo has none) |
 | `.gatefly/hooks/pre-commit` | Local enforcement — blocks the commit if the gate fails |
 | `.gatefly/ci/github-actions-verify.yml` | CI enforcement template |
+| `action.yml` | The GitHub Action — `uses: dropflyai/gatefly@v1.3.0`, one step |
 | `install.sh` | Safe installer — refuses to clobber existing hooks or installs |
 
 ## The enforcement ladder
@@ -97,13 +120,26 @@ an agent from self-invoking either bypass; a human can still override, same
 as any hook. Neither bypass survives rung 2: CI runs the gate on a checkout
 the author doesn't control.
 
-**2. CI**: copy `.gatefly/ci/github-actions-verify.yml` to
-`.github/workflows/gatefly-verify.yml`. Now every PR gets an independent
-run of the gate on a clean checkout the author doesn't control. If your
-checks need dependencies (node_modules, a virtualenv), add the install
-step to the workflow — a fresh runner has none; the template shows how.
-If your agents work on long-lived feature branches, widen the push
-trigger to `branches: ['**']` — otherwise the CI rung only sees main.
+**2. CI**: on GitHub Actions this is one step —
+
+```yaml
+- uses: actions/checkout@v4
+# install your deps here if your checks need them (npm ci, pip install…)
+- uses: dropflyai/gatefly@v1.3.0
+  with:
+    attest: 'true'   # needs id-token + attestations write permissions
+```
+
+Now every PR gets an independent run of the gate on a clean checkout the
+author doesn't control. The action runs **your** repo's `.gatefly/verify.sh`
+— it never downloads or substitutes a gate — uploads the run receipt, and
+fails the job when the gate fails. Full inputs/outputs: [`action.yml`](action.yml).
+Prefer to own the YAML, or not on GitHub? Copy
+`.gatefly/ci/github-actions-verify.yml` to
+`.github/workflows/gatefly-verify.yml` instead, or port the one line that
+matters to any CI: `bash .gatefly/verify.sh`, non-zero exit fails the job.
+If your agents work on long-lived feature branches, trigger on
+`branches: ['**']` — otherwise the CI rung only sees main.
 
 **3. Branch protection — including `enforce_admins`.** The workflow alone
 blocks nothing; a repo-settings rule makes the check mandatory:
@@ -127,6 +163,41 @@ shipped with it off, and the bypass got used within a week. If a human
 should approve merges too, set `required_pull_request_reviews` instead of
 null; for pure agent workflows, `enforce_admins` + the required check is
 the floor.
+
+## Wiring it into your agent
+
+The gate and the hook work no matter what wrote the code. The *protocol* only
+works if your agent actually reads it — so put `.gatefly/AGENTS.md` on the
+path your tool already loads. `AGENTS.md` at the repo root is the
+cross-tool convention and the best default; the installer's step 3 offers
+exactly that.
+
+| Your tool reads… | Do this |
+|---|---|
+| `AGENTS.md` (the common convention) | `ln -s .gatefly/AGENTS.md AGENTS.md` — or copy it, and declare the sync check below |
+| A tool-specific file (`CLAUDE.md`, a rules file, `CONVENTIONS.md`, …) | Leave it in place and add one pointer line to it (below) |
+| Nothing automatic | Paste `.gatefly/AGENTS.md` into the task brief, or tell the agent to read it first |
+
+The pointer line, for an instruction file you already have:
+
+```
+Before any build or engineering task, read .gatefly/AGENTS.md and follow it.
+Run `bash .gatefly/verify.sh` and get exit 0 before claiming any work is done.
+```
+
+If you **copy** rather than symlink `AGENTS.md` to the root, declare a check
+so the two copies can't drift apart — this repo gates itself the same way:
+
+    ```check
+    # AGENTS.md in sync
+    diff -q AGENTS.md .gatefly/AGENTS.md
+    ```
+
+What the protocol adds on top of the gate: an agent that follows it plans
+increments with their checks written *first*, refuses to self-invoke
+`--no-verify` (§4), and promotes each re-runnable check into `CHECKS.md`, so
+your gate grows with the work instead of staying at whatever you declared on
+day one.
 
 ## Playing nice with existing hooks (husky, lint-staged, …)
 

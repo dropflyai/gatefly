@@ -1,0 +1,118 @@
+# GateFly as a one-line GitHub Action.
+#
+#   - uses: actions/checkout@v4
+#   - uses: dropflyai/gatefly@v1.3.0
+#
+# Runs the repo's own .gatefly/verify.sh (the gate is IN your repo — this
+# action does not download or substitute one), uploads the run receipt, and
+# optionally attests it. Fails the job when the gate fails.
+#
+# The action deliberately does NOT check out your repo or install your
+# dependencies: your checks are yours, and a fresh runner has no
+# node_modules/virtualenv. Put those steps before this one.
+name: GateFly Gate
+description: Run the GateFly gate — every declared check must pass, with a signed run receipt.
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  working-directory:
+    description: 'Directory containing .gatefly/ (default: repo root).'
+    required: false
+    default: '.'
+  check-timeout:
+    description: Per-check timeout in seconds (sets GATEFLY_CHECK_TIMEOUT).
+    required: false
+    default: ''
+  upload-receipt:
+    description: Upload .gatefly/last_run.json as a workflow artifact.
+    required: false
+    default: 'true'
+  receipt-name:
+    description: Artifact name for the uploaded receipt.
+    required: false
+    default: 'gatefly-receipt'
+  attest:
+    description: >-
+      Sign the receipt with build-provenance attestation, making it
+      unforgeable. Requires `permissions: id-token: write` and
+      `attestations: write` in the calling workflow, and is skipped
+      automatically on pull_request events (fork PRs have no OIDC token).
+    required: false
+    default: 'false'
+
+outputs:
+  result:
+    description: PASS or FAIL, read back from the run receipt.
+    value: ${{ steps.gate.outputs.result }}
+  passed:
+    description: Number of checks that passed.
+    value: ${{ steps.gate.outputs.passed }}
+  failed:
+    description: Number of checks that failed.
+    value: ${{ steps.gate.outputs.failed }}
+  receipt-path:
+    description: Path to the run receipt this run wrote.
+    value: ${{ steps.gate.outputs.receipt-path }}
+
+runs:
+  using: composite
+  steps:
+    # The gate's exit code is captured, not propagated here, so the receipt
+    # still gets uploaded and attested when the gate FAILS — an attested
+    # FAIL is honest evidence. The final step re-raises it.
+    - id: gate
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GATEFLY_CHECK_TIMEOUT: ${{ inputs.check-timeout }}
+      run: |
+        if [ ! -f .gatefly/verify.sh ]; then
+          echo "GATEFLY: no .gatefly/verify.sh in '$(pwd)'."
+          echo "This action runs YOUR repo's gate. Install the kit first"
+          echo "(https://github.com/dropflyai/gatefly), check out the repo"
+          echo "before this step, or set working-directory."
+          exit 2
+        fi
+        set +e
+        bash .gatefly/verify.sh
+        code=$?
+        set -e
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "receipt-path=${{ inputs.working-directory }}/.gatefly/last_run.json" >> "$GITHUB_OUTPUT"
+        python3 - <<'PY' >> "$GITHUB_OUTPUT"
+        import json
+        try:
+            r = json.load(open(".gatefly/last_run.json"))
+            print(f"result={r.get('result')}")
+            print(f"passed={r.get('passed')}")
+            print(f"failed={len(r.get('failed') or [])}")
+        except Exception:
+            # No readable receipt (e.g. exit 2 before the gate ran). Say so
+            # rather than emitting a green-looking empty value.
+            print("result=UNKNOWN")
+            print("passed=")
+            print("failed=")
+        PY
+
+    - if: ${{ always() && inputs.upload-receipt == 'true' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.receipt-name }}
+        path: ${{ steps.gate.outputs.receipt-path }}
+        if-no-files-found: warn
+
+    - if: ${{ always() && inputs.attest == 'true' && github.event_name != 'pull_request' }}
+      uses: actions/attest-build-provenance@v4
+      with:
+        subject-path: ${{ steps.gate.outputs.receipt-path }}
+
+    - shell: bash
+      run: |
+        code="${{ steps.gate.outputs.exit-code }}"
+        if [ "$code" != "0" ]; then
+          echo "GATEFLY: gate failed (exit $code) — failing the job."
+          exit "$code"
+        fi
+        echo "GATEFLY: gate passed (${{ steps.gate.outputs.passed }} checks)."

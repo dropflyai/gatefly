@@ -5,6 +5,34 @@ The installed kit records its version in `.gatefly/VERSION`, and every run
 receipt (`last_run.json`) carries `gatefly_version` — compare yours against
 this file to know if a fix exists that you don't have.
 
+## v1.3.0 — 2026-08-26
+
+- **GateFly is now a GitHub Action.** `uses: dropflyai/gatefly@v1.3.0` runs
+  the gate as one step: it executes YOUR repo's `.gatefly/verify.sh` (it
+  never downloads or substitutes a gate), uploads the receipt, optionally
+  attests it, exposes `result`/`passed`/`failed`/`receipt-path` as outputs,
+  and fails the job when the gate fails. Inputs: `working-directory`,
+  `check-timeout`, `upload-receipt`, `receipt-name`, `attest`. The copyable
+  workflow template remains for anyone who'd rather own the YAML, and the
+  one-line port to non-GitHub CI is unchanged.
+  - This repo's own CI now gates itself **through the action** (`uses: ./`),
+    so a broken `action.yml` breaks our CI before an adopter's.
+  - Missing `.gatefly/verify.sh` exits 2 with a sentence naming the likely
+    cause, rather than a raw shell error.
+- **New gate check: `action.yml` structural lint.** Every `inputs.*` /
+  `steps.*.outputs.*` expression must resolve — GitHub substitutes an empty
+  string for an undeclared reference, so a typo like `upload-recepit`
+  silently disables a step while CI stays green. Bite-proven three ways
+  (typo'd input inside a compound expression, unknown step id, output read
+  but never written). Writing it caught two real bugs in the lint itself:
+  it only matched references at the *start* of an expression, and missed
+  outputs written from a python heredoc.
+- **Docs: who this is for.** A "Is this for you?" section naming the
+  audience (repos where agents write and commit) — including an honest "you
+  may not need it if" — and a "Wiring it into your agent" section mapping
+  `AGENTS.md`, tool-specific instruction files, and the copy-vs-symlink
+  sync check.
+
 ## v1.2.0 — 2026-08-26
 
 **Attested receipts — the receipt's documented weakness, closed at the CI

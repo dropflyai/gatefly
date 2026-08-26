@@ -24,20 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Dogfood: this repo gates itself through its own published action
+      # (./ = this checkout), so a broken action.yml breaks OUR ci first.
+      # Adopters write: uses: dropflyai/gatefly@v1.3.0
       - name: Run the GateFly gate
-        run: bash .gatefly/verify.sh
-      # The receipt is uploaded and attested even when the gate FAILS —
-      # an attested FAIL is honest evidence too. Attestation is skipped on
-      # pull_request events (a fork PR has no OIDC token); every push run
-      # attests, which covers all branches of this repo.
-      - name: Upload the run receipt
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v7
+        uses: ./
         with:
-          name: gatefly-receipt
-          path: .gatefly/last_run.json
-      - name: Attest the run receipt
-        if: ${{ always() && github.event_name == 'push' }}
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: .gatefly/last_run.json
+          attest: 'true'
