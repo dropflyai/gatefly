@@ -61,6 +61,7 @@ cp "$SRC/.gatefly/PRD_TO_PLAN.md"   "$TARGET/.gatefly/PRD_TO_PLAN.md"
 cp "$SRC/.gatefly/verify.sh"        "$TARGET/.gatefly/verify.sh"
 cp "$SRC/.gatefly/audit.sh"         "$TARGET/.gatefly/audit.sh"
 cp "$SRC/.gatefly/doctor.sh"        "$TARGET/.gatefly/doctor.sh"
+cp "$SRC/.gatefly/trend.sh"         "$TARGET/.gatefly/trend.sh"
 cp "$SRC/.gatefly/.gitignore"       "$TARGET/.gatefly/.gitignore"
 cp "$SRC/.gatefly/hooks/pre-commit" "$TARGET/.gatefly/hooks/pre-commit"
 cp "$SRC/.gatefly/ci/github-actions-verify.yml" "$TARGET/.gatefly/ci/github-actions-verify.yml"
@@ -68,7 +69,8 @@ cp "$SRC/.gatefly/templates/CHECKS.template.md"   "$TARGET/.gatefly/CHECKS.md"
 cp "$SRC/.gatefly/templates/TASK_LOG.template.md" "$TARGET/.gatefly/TASK_LOG.md"
 cp "$SRC/VERSION" "$TARGET/.gatefly/VERSION"
 chmod +x "$TARGET/.gatefly/verify.sh" "$TARGET/.gatefly/audit.sh" \
-         "$TARGET/.gatefly/doctor.sh" "$TARGET/.gatefly/hooks/pre-commit"
+         "$TARGET/.gatefly/doctor.sh" "$TARGET/.gatefly/trend.sh" \
+         "$TARGET/.gatefly/hooks/pre-commit"
 echo "  kit copied (.gatefly/, CHECKS.md and TASK_LOG.md are fresh templates)"
 
 # ---- Hook wiring: never clobber an existing hook setup silently. ----

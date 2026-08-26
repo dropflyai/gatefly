@@ -5,6 +5,34 @@ The installed kit records its version in `.gatefly/VERSION`, and every run
 receipt (`last_run.json`) carries `gatefly_version` — compare yours against
 this file to know if a fix exists that you don't have.
 
+## v1.5.0 — 2026-08-26
+
+- **`bash .gatefly/trend.sh` — the check-coverage signal, measured instead
+  of asserted.** The README has always conceded that nothing forces
+  `CHECKS.md` to grow. This makes the concession actionable: the report
+  shows when the check file last changed and how far the repo has moved
+  since — commits, files, and lines **excluding `.gatefly/`**, so editing
+  the kit can never masquerade as growth in the guarded code — and says so
+  past a threshold (`GATEFLY_TREND_LINES` default 2000,
+  `GATEFLY_TREND_COMMITS` default 50).
+  - **It is a report, not a gate, on purpose, and cannot become one:** it
+    exits 0 always, its own docs forbid wiring it into `CHECKS.md`, and the
+    action step is `|| true`. A coverage floor you can satisfy by adding
+    `true` as a check turns a judgment call into a number to game — the
+    same green-by-default failure this kit refuses everywhere else.
+  - **Shallow clones say UNKNOWN, not zero.** CI checks out at depth 1 by
+    default, where there is no history to measure; the report names that
+    and prints the `fetch-depth: 0` fix rather than reporting "no churn".
+- **Action input `coverage-report`** writes the trend to the GitHub job
+  summary, where a reviewer actually sees it. This repo's own workflow now
+  uses it (with `fetch-depth: 0`).
+- Shipped by `install.sh`; the installer-completeness check covers it.
+- **New check (13 total):** the trend selftest — signals when the repo
+  outgrows the checks, clears when they catch up, actually reads its
+  thresholds, and excludes kit-only churn. All three properties
+  bite-proven against deliberately broken copies (never-signal,
+  hardcoded thresholds, exclusion removed).
+
 ## v1.4.0 — 2026-08-26
 
 - **`bash .gatefly/doctor.sh` — audits the installation, not the code.**

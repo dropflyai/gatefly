@@ -65,11 +65,16 @@ bash .gatefly/selftest/selftest.sh doctor
 ```
 
 ```check
+# selftest trend: signals when the repo outgrows the checks, reads its thresholds, excludes the kit
+bash .gatefly/selftest/selftest.sh trend
+```
+
+```check
 # install.sh ships every executable the kit documents
-for f in verify.sh audit.sh doctor.sh; do
+for f in verify.sh audit.sh doctor.sh trend.sh; do
   grep -q "cp \"\$SRC/.gatefly/$f\"" install.sh || { echo "install.sh never copies $f"; exit 1; }
 done
-echo "installer copies verify.sh, audit.sh, doctor.sh"
+echo "installer copies verify.sh, audit.sh, doctor.sh, trend.sh"
 ```
 
 ```check

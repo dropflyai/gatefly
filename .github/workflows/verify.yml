@@ -24,10 +24,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the coverage report needs real history
       # Dogfood: this repo gates itself through its own published action
       # (./ = this checkout), so a broken action.yml breaks OUR ci first.
-      # Adopters write: uses: dropflyai/gatefly@v1.3.0
+      # Adopters write: uses: dropflyai/gatefly@v1
       - name: Run the GateFly gate
         uses: ./
         with:
           attest: 'true'
+          coverage-report: 'true'

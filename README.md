@@ -106,6 +106,7 @@ for every increment worth re-verifying — the gate grows with the work.
 | `.gatefly/ci/github-actions-verify.yml` | CI enforcement template |
 | `action.yml` | The GitHub Action — `uses: dropflyai/gatefly@v1`, one step |
 | `.gatefly/doctor.sh` | Audits the *installation* — is every rung of the ladder actually wired? |
+| `.gatefly/trend.sh` | Advisory report — is the check file keeping pace with the repo? |
 | `install.sh` | Safe installer — refuses to clobber existing hooks or installs |
 
 ## The enforcement ladder
@@ -128,7 +129,8 @@ the author doesn't control.
 # install your deps here if your checks need them (npm ci, pip install…)
 - uses: dropflyai/gatefly@v1
   with:
-    attest: 'true'   # needs id-token + attestations write permissions
+    attest: 'true'           # needs id-token + attestations write permissions
+    coverage-report: 'true'  # advisory trend in the job summary (wants fetch-depth: 0)
 ```
 
 `@v1` floats: it follows the latest v1.x so you get fixes without editing
@@ -308,9 +310,23 @@ with attestations (the steps are deletable without touching the gate).
   green-by-default check proves nothing, and that judgment stays with you
   and the protocol's "verification theater" rule (`AGENTS.md` §3).
 - **Coverage growth.** Agents are instructed to promote every re-runnable
-  increment check into `CHECKS.md`, but nothing mechanically forces it.
-  Review `CHECKS.md` diffs like you review code — a check file that never
-  grows while the repo does is a signal.
+  increment check into `CHECKS.md`, but nothing mechanically forces it, and
+  nothing here ever will: a coverage floor you can satisfy by adding `true`
+  as a check converts a judgment call into a number to game. What GateFly
+  does instead is **measure it and put it in front of you**:
+
+  ```bash
+  bash .gatefly/trend.sh          # or --markdown for a PR/job summary
+  ```
+
+  It reports when `CHECKS.md` last changed and how far the repo has moved
+  since — commits, files, and lines **outside** `.gatefly/`, so editing the
+  kit never masquerades as growth in the code it guards. Past a threshold
+  (`GATEFLY_TREND_LINES`, default 2000; `GATEFLY_TREND_COMMITS`, default
+  50) it says so. It always exits 0 and must never be wired in as a check.
+  In CI, set `coverage-report: 'true'` on the action to get it in the job
+  summary — with `fetch-depth: 0`, since a shallow clone has no history to
+  measure and the report says exactly that rather than printing zeros.
 - **A rogue author with admin rights and no branch protection.** That's
   what rung 3 is for. Wire it.
 
