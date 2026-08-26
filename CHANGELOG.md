@@ -5,6 +5,40 @@ The installed kit records its version in `.gatefly/VERSION`, and every run
 receipt (`last_run.json`) carries `gatefly_version` — compare yours against
 this file to know if a fix exists that you don't have.
 
+## v1.4.0 — 2026-08-26
+
+- **`bash .gatefly/doctor.sh` — audits the installation, not the code.**
+  `verify.sh` answers "did the declared checks pass?"; doctor answers the
+  question nobody was asking out loud: "is any of this actually wired?" It
+  checks that real checks are declared (not the template placeholder), that
+  a pre-commit hook runs the gate, that CI does, that the protected branch
+  requires it *with* `enforce_admins`, that the protocol is discoverable to
+  an agent, and that the last receipt is fresh — printing the fixing
+  command for every FAIL. Shipped by `install.sh` and suggested as step 5
+  of a fresh install.
+  - **Three verdicts, and UNKNOWN is never a pass.** Branch protection
+    can't be read without a GitHub remote and `gh`; that reports UNKNOWN,
+    is counted separately, and is stated as not-passing. Doctor is a
+    diagnostic, not a fourth enforcement rung, and says so.
+  - **A false positive was found and fixed before release**, by the
+    selftest: the discoverability check first grepped every `*.md`, so it
+    matched the kit's own docs — including the `CHECKS.md` that ships with
+    every fresh install — and would have told *every new adopter* the
+    protocol was discoverable when nothing pointed at it. It now only
+    accepts a root `AGENTS.md` or a pointer inside a file a tool actually
+    loads. Both directions are permanent selftest assertions.
+- **Floating `v1` tag** so workflows can pin `uses: dropflyai/gatefly@v1`
+  and receive v1.x fixes without edits. Re-pointing it is a documented
+  release step in CONTRIBUTING, deliberately *not* a gate check: CI
+  checkouts fetch no tags, so such a check would either error or pass
+  without comparing anything — verification theater either way.
+- **New checks (12 total):** the doctor selftest, and one asserting
+  `install.sh` copies every executable the kit documents (bite-proven by
+  deleting the `doctor.sh` copy line and watching the gate name it).
+- CONTRIBUTING now opens with `git config core.hooksPath .gatefly/hooks` —
+  found by running doctor against this repo, which correctly reported that
+  a fresh clone has no hook wired.
+
 ## v1.3.0 — 2026-08-26
 
 - **GateFly is now a GitHub Action.** `uses: dropflyai/gatefly@v1.3.0` runs

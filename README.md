@@ -104,7 +104,8 @@ for every increment worth re-verifying — the gate grows with the work.
 | `.gatefly/TASK_LOG.md` | Cross-session task tracker (fallback if your repo has none) |
 | `.gatefly/hooks/pre-commit` | Local enforcement — blocks the commit if the gate fails |
 | `.gatefly/ci/github-actions-verify.yml` | CI enforcement template |
-| `action.yml` | The GitHub Action — `uses: dropflyai/gatefly@v1.3.0`, one step |
+| `action.yml` | The GitHub Action — `uses: dropflyai/gatefly@v1`, one step |
+| `.gatefly/doctor.sh` | Audits the *installation* — is every rung of the ladder actually wired? |
 | `install.sh` | Safe installer — refuses to clobber existing hooks or installs |
 
 ## The enforcement ladder
@@ -125,10 +126,15 @@ the author doesn't control.
 ```yaml
 - uses: actions/checkout@v4
 # install your deps here if your checks need them (npm ci, pip install…)
-- uses: dropflyai/gatefly@v1.3.0
+- uses: dropflyai/gatefly@v1
   with:
     attest: 'true'   # needs id-token + attestations write permissions
 ```
+
+`@v1` floats: it follows the latest v1.x so you get fixes without editing
+workflows, and it never moves across a major. Pin `@v1.3.0` instead if you
+want the reference frozen, or a full commit SHA if your policy requires
+immutability.
 
 Now every PR gets an independent run of the gate on a clean checkout the
 author doesn't control. The action runs **your** repo's `.gatefly/verify.sh`
@@ -198,6 +204,30 @@ increments with their checks written *first*, refuses to self-invoke
 `--no-verify` (§4), and promotes each re-runnable check into `CHECKS.md`, so
 your gate grows with the work instead of staying at whatever you declared on
 day one.
+
+## Is it actually wired? `doctor`
+
+The ladder above only helps if every rung is really connected, and the
+failure is silent by nature: a green gate that no hook invokes, no CI
+re-runs, and no branch protection requires looks exactly like a working
+one. So don't take your own word for it —
+
+```bash
+bash .gatefly/doctor.sh
+```
+
+It audits the **installation**: are real checks declared (or is the
+template placeholder still there), does a pre-commit hook actually run the
+gate, does a workflow, does the protected branch require it *with*
+`enforce_admins`, is the protocol discoverable to your agent, and is the
+last receipt fresh. Every FAIL prints the command that fixes it.
+
+Three verdicts, and the third is the point: **OK** (verified wired),
+**FAIL** (verified not wired), and **UNKNOWN** — could not be determined
+here, e.g. no network or no `gh` to read branch protection. An UNKNOWN is
+never counted as a pass, because a check you couldn't run is not a check
+that passed. Exit 0 means "nothing I could check is broken"; doctor is a
+diagnostic, not a fourth rung.
 
 ## Playing nice with existing hooks (husky, lint-staged, …)
 

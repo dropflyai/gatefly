@@ -60,6 +60,19 @@ python3 .gatefly/selftest/action_lint.py
 ```
 
 ```check
+# selftest doctor: an unwired install FAILs by name, wiring flips it, UNKNOWN is never a pass
+bash .gatefly/selftest/selftest.sh doctor
+```
+
+```check
+# install.sh ships every executable the kit documents
+for f in verify.sh audit.sh doctor.sh; do
+  grep -q "cp \"\$SRC/.gatefly/$f\"" install.sh || { echo "install.sh never copies $f"; exit 1; }
+done
+echo "installer copies verify.sh, audit.sh, doctor.sh"
+```
+
+```check
 # VERSION is stamped and the CHANGELOG has an entry for it
 test -s VERSION
 grep -q "^## v$(cat VERSION)" CHANGELOG.md

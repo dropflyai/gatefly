@@ -12,7 +12,7 @@
 #   - a hung check blocked the commit path forever with no diagnostic.
 
 set -uo pipefail
-MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence|dirty_drift>}"
+MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence|dirty_drift|doctor>}"
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 LOG="$(mktemp -d)"
@@ -144,6 +144,86 @@ case "$MODE" in
       die "audit.sh certified a receipt after the working tree drifted (HEAD unchanged)"
     fi
     grep -q "STALE" "$LOG/audit2.txt" || die "expected STALE verdict after worktree drift"
+    ;;
+
+  doctor)
+    # doctor audits the INSTALLATION. An unwired install must FAIL and name
+    # what's missing; wiring those things must flip it. A doctor that
+    # blesses a half-installed repo is worse than no doctor — it certifies
+    # the exact "looks enforced, enforces nothing" state.
+    cp "$KIT/doctor.sh" "$TMP/.gatefly/"
+    cp "$KIT/AGENTS.md" "$TMP/.gatefly/"
+    cp "$KIT/templates/CHECKS.template.md" "$TMP/template-checks.md"
+    printf 'last_run.json\n' > "$TMP/.gatefly/.gitignore"
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# real assertion against the fixture repo\n'
+      printf 'test -d .gatefly\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+
+    # Bare install: no hook, no CI, no root AGENTS.md, no receipt.
+    (cd "$TMP" && bash .gatefly/doctor.sh) > "$LOG/doc1.txt" 2>&1
+    rc=$?
+    [ "$rc" = "1" ] || die "doctor exited $rc on a completely unwired install — expected 1"
+    for want in "no pre-commit hook runs the gate" \
+                "no CI workflow runs the gate" \
+                "nothing makes the protocol discoverable" \
+                "no run receipt"; do
+      grep -qF "$want" "$LOG/doc1.txt" \
+        || die "doctor did not report '$want':\n$(cat "$LOG/doc1.txt")"
+    done
+    # UNKNOWN must never be laundered into a pass: the fixture has no
+    # remote, so branch protection is unknowable and must say so.
+    grep -q "UNKNOWN" "$LOG/doc1.txt" || die "expected an UNKNOWN for branch protection (no remote in the fixture)"
+    grep -q "not counted as passing" "$LOG/doc1.txt" || die "doctor must state that UNKNOWNs are not passes"
+
+    # A repo that merely MENTIONS .gatefly/AGENTS.md in ordinary docs (the
+    # shipped CHECKS.md does exactly this) must still FAIL discoverability —
+    # regression test for a real false positive: doctor's first version
+    # grepped every *.md and blessed every fresh install.
+    cp "$TMP/template-checks.md" "$TMP/mentions-it.md"
+    (cd "$TMP" && bash .gatefly/doctor.sh) > "$LOG/doc_fp.txt" 2>&1
+    grep -qF "nothing makes the protocol discoverable" "$LOG/doc_fp.txt" \
+      || die "a doc merely MENTIONING .gatefly/AGENTS.md was accepted as a pointer:\n$(cat "$LOG/doc_fp.txt")"
+    rm -f "$TMP/mentions-it.md"
+
+    # A real pointer in a file a tool actually loads must count.
+    printf 'Before any build task, read .gatefly/AGENTS.md and follow it.\n' > "$TMP/CLAUDE.md"
+    (cd "$TMP" && bash .gatefly/doctor.sh) > "$LOG/doc_ptr.txt" 2>&1
+    grep -qF "CLAUDE.md points at .gatefly/AGENTS.md" "$LOG/doc_ptr.txt" \
+      || die "a genuine pointer in CLAUDE.md was not recognised:\n$(cat "$LOG/doc_ptr.txt")"
+    rm -f "$TMP/CLAUDE.md"
+
+    # Now wire the three local rungs it CAN verify, and watch each flip.
+    mkdir -p "$TMP/.gatefly/hooks"
+    cp "$KIT/hooks/pre-commit" "$TMP/.gatefly/hooks/pre-commit"
+    chmod +x "$TMP/.gatefly/hooks/pre-commit"
+    git -C "$TMP" config core.hooksPath .gatefly/hooks
+    cp "$TMP/.gatefly/AGENTS.md" "$TMP/AGENTS.md"
+    mkdir -p "$TMP/.github/workflows"
+    printf 'jobs:\n  verify:\n    steps:\n      - run: bash .gatefly/verify.sh\n' \
+      > "$TMP/.github/workflows/gatefly.yml"
+    (cd "$TMP" && bash .gatefly/verify.sh) > "$LOG/out.txt" 2>&1 \
+      || die "fixture gate should pass: $(cat "$LOG/out.txt")"
+
+    (cd "$TMP" && bash .gatefly/doctor.sh) > "$LOG/doc2.txt" 2>&1
+    rc=$?
+    [ "$rc" = "0" ] || die "doctor still failing after the local rungs were wired:\n$(cat "$LOG/doc2.txt")"
+    for want in "core.hooksPath = .gatefly/hooks" \
+                "a workflow runs the gate" \
+                "AGENTS.md is discoverable" \
+                "FRESH"; do
+      grep -qF "$want" "$LOG/doc2.txt" \
+        || die "doctor did not confirm '$want':\n$(cat "$LOG/doc2.txt")"
+    done
+
+    # And a placeholder CHECKS.md must be caught even though it parses.
+    cp "$TMP/template-checks.md" "$TMP/.gatefly/CHECKS.md"
+    (cd "$TMP" && bash .gatefly/doctor.sh) > "$LOG/doc3.txt" 2>&1
+    [ "$?" = "1" ] || die "doctor blessed an install still carrying the template placeholder"
+    grep -q "template placeholder" "$LOG/doc3.txt" || die "expected the placeholder to be named"
     ;;
 
   *)
