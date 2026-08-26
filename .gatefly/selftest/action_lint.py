@@ -25,6 +25,40 @@ except FileNotFoundError:
 lines = text.split("\n")
 problems = []
 
+# ---- Does it PARSE? ----
+# Learned the hard way: the first version of this lint validated every
+# expression reference and passed a file GitHub's own parser refused to
+# load. An unquoted scalar containing ": " (e.g.
+#   description: Directory containing .gatefly/ (default: repo root).
+# ) reads as a nested mapping and the whole action fails at runtime with
+# "Mapping values are not allowed in this context" — a broken action, not a
+# broken reference. A checker that can't see the file is unloadable is a
+# check that doesn't test what its name says.
+for i, line in enumerate(lines, 1):
+    m = re.match(r"^(\s+)([A-Za-z0-9_-]+): (?![|>'\"])(.*)$", line)
+    if m and ": " in m.group(3) and not m.group(3).lstrip().startswith("#"):
+        problems.append(
+            f"line {i}: unquoted value for '{m.group(2)}' contains ': ', which "
+            f"YAML reads as a nested mapping — GitHub will refuse to load the "
+            f"action. Quote it: {m.group(2)}: '{m.group(3)}'")
+
+# Belt and braces: if PyYAML happens to be importable, do a real parse too.
+# Never REQUIRED — the kit's dependency contract is bash + python3 + git,
+# and PyYAML is not in the stdlib, so its absence must not fail the gate.
+try:
+    import yaml  # type: ignore
+except ImportError:
+    pass
+else:
+    try:
+        doc = yaml.safe_load(text)
+        if not isinstance(doc, dict):
+            problems.append("YAML parses but the root is not a mapping")
+        elif "runs" not in doc:
+            problems.append("YAML parses but has no top-level 'runs:' key")
+    except Exception as e:
+        problems.append(f"YAML does not parse: {e}")
+
 
 def block_keys(section):
     """Top-level keys nested one level under `section:` (2-space indent)."""
