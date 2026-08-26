@@ -55,6 +55,11 @@ diff -q AGENTS.md .gatefly/AGENTS.md
 ```
 
 ```check
+# action.yml: every inputs./steps. expression resolves (an undeclared one is a silent no-op)
+python3 .gatefly/selftest/action_lint.py
+```
+
+```check
 # VERSION is stamped and the CHANGELOG has an entry for it
 test -s VERSION
 grep -q "^## v$(cat VERSION)" CHANGELOG.md

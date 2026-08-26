@@ -104,6 +104,7 @@ for every increment worth re-verifying — the gate grows with the work.
 | `.gatefly/TASK_LOG.md` | Cross-session task tracker (fallback if your repo has none) |
 | `.gatefly/hooks/pre-commit` | Local enforcement — blocks the commit if the gate fails |
 | `.gatefly/ci/github-actions-verify.yml` | CI enforcement template |
+| `action.yml` | The GitHub Action — `uses: dropflyai/gatefly@v1.3.0`, one step |
 | `install.sh` | Safe installer — refuses to clobber existing hooks or installs |
 
 ## The enforcement ladder
@@ -119,13 +120,26 @@ an agent from self-invoking either bypass; a human can still override, same
 as any hook. Neither bypass survives rung 2: CI runs the gate on a checkout
 the author doesn't control.
 
-**2. CI**: copy `.gatefly/ci/github-actions-verify.yml` to
-`.github/workflows/gatefly-verify.yml`. Now every PR gets an independent
-run of the gate on a clean checkout the author doesn't control. If your
-checks need dependencies (node_modules, a virtualenv), add the install
-step to the workflow — a fresh runner has none; the template shows how.
-If your agents work on long-lived feature branches, widen the push
-trigger to `branches: ['**']` — otherwise the CI rung only sees main.
+**2. CI**: on GitHub Actions this is one step —
+
+```yaml
+- uses: actions/checkout@v4
+# install your deps here if your checks need them (npm ci, pip install…)
+- uses: dropflyai/gatefly@v1.3.0
+  with:
+    attest: 'true'   # needs id-token + attestations write permissions
+```
+
+Now every PR gets an independent run of the gate on a clean checkout the
+author doesn't control. The action runs **your** repo's `.gatefly/verify.sh`
+— it never downloads or substitutes a gate — uploads the run receipt, and
+fails the job when the gate fails. Full inputs/outputs: [`action.yml`](action.yml).
+Prefer to own the YAML, or not on GitHub? Copy
+`.gatefly/ci/github-actions-verify.yml` to
+`.github/workflows/gatefly-verify.yml` instead, or port the one line that
+matters to any CI: `bash .gatefly/verify.sh`, non-zero exit fails the job.
+If your agents work on long-lived feature branches, trigger on
+`branches: ['**']` — otherwise the CI rung only sees main.
 
 **3. Branch protection — including `enforce_admins`.** The workflow alone
 blocks nothing; a repo-settings rule makes the check mandatory:
