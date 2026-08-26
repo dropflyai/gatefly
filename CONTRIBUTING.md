@@ -6,6 +6,10 @@ first.
 
 ## Ground rules
 
+0. **Wire your clone.** `core.hooksPath` is local git config, so no clone
+   ever arrives with it set — including this one:
+   `git config core.hooksPath .gatefly/hooks`. Then
+   `bash .gatefly/doctor.sh` will tell you what else isn't wired.
 1. **The gate gates this repo too.** Before pushing, run
    `bash .gatefly/verify.sh` and get exit 0. CI runs the same gate on every
    push and PR, and `main` requires the `verify` check with
@@ -26,6 +30,31 @@ first.
    the script headers must describe what the code actually does. Root
    `AGENTS.md` must stay byte-identical to `.gatefly/AGENTS.md` (a check
    enforces this).
+
+## Releasing
+
+1. `VERSION` + a `CHANGELOG.md` entry for it (a gate check enforces the pair).
+2. `bash .gatefly/verify.sh` → exit 0, and CI green on the merge commit.
+3. Annotated tag: `git tag -a vX.Y.Z -m "…" && git push origin vX.Y.Z`,
+   then `gh release create vX.Y.Z`.
+4. **Re-point the floating major tag** so `uses: dropflyai/gatefly@v1`
+   picks up the release:
+   ```
+   git tag -f -a v1 -m "GateFly v1 — floating major tag, currently vX.Y.Z" "$(git rev-parse vX.Y.Z^{commit})"
+   git push -f origin v1
+   ```
+   Point it at the **commit**, not at the annotated tag object, or you get
+   a nested tag.
+5. Sanity-check the consumer's view, which is the only one that matters:
+   `git clone --depth 1 --branch v1 <repo>` and confirm `action.yml` is
+   there and lints clean.
+
+Step 4 is a **documented procedure, not a gate** — deliberately. A check
+comparing `v1` to `VERSION` would need tags fetched locally, and
+`actions/checkout` fetches none by default, so in CI it would either error
+on missing refs or pass without comparing anything. A check that can't run
+where it matters is worse than an honest checklist item, because it looks
+like protection (see `AGENTS.md` §3 on verification theater).
 
 ## Reporting
 
