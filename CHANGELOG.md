@@ -5,6 +5,35 @@ The installed kit records its version in `.gatefly/VERSION`, and every run
 receipt (`last_run.json`) carries `gatefly_version` — compare yours against
 this file to know if a fix exists that you don't have.
 
+## v1.1.0 — 2026-08-26
+
+Trust-hardening release, driven by an external-style audit of the public
+repo (three independent review lenses + a literal stranger install-trial).
+
+- **Worktree drift closed.** `audit.sh` used to report FRESH after code was
+  edited *without committing* — the receipt bound CHECKS.md and HEAD, and
+  HEAD can't see uncommitted edits. Receipts now also record
+  `worktree_sha256` (tracked diffs by content, untracked files by name,
+  the receipt file itself excluded), and the audit flips to STALE when the
+  uncommitted state changes after the run. The attack is a permanent
+  selftest (`dirty_drift`), proven failing against the pre-fix audit before
+  being trusted. Boundary stated honestly: untracked file *content* changes
+  are bound by name only. Pre-1.1.0 receipts lack the field; the audit says
+  so and asks for a re-run rather than guessing.
+- **Selftest fixtures write their logs outside the fixture repo** — the old
+  in-repo `out.txt`/`audit.txt` scratch files would have read as drift
+  under the new binding (found by the new selftest itself).
+- **SECURITY.md** (report a gate bypass privately; scope vs documented
+  design boundaries) and **CONTRIBUTING.md** (the gate gates this repo too;
+  every closed hole ships with its attack as a selftest).
+- **README**: CI + license badges; the local-hook section now names the
+  edit-the-hook bypass alongside `--no-verify` (CI is the rung that
+  catches both); quickstart notes the target must already be a git repo;
+  the Provenance section now points at what an outsider can verify (the
+  selftests and public CI history) instead of quoting internal numbers.
+- **Template**: recommends declaring an `AGENTS.md` sync check in adopting
+  repos, so a root copy can't silently drift from the kit's.
+
 ## v1.0.0 — 2026-07-29
 
 First public release. GateFly is the productized, hardened extraction of an

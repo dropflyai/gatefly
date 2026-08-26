@@ -28,6 +28,11 @@ your test command, a build, a lint. NOT a check that's green-by-default (that
 proves nothing). If a check needs installed dependencies, make sure your CI
 workflow installs them before running the gate (see ci/ and the README).
 
+If you copied `.gatefly/AGENTS.md` to your repo root as `AGENTS.md` (the
+install's recommended step 3), also declare a sync check so the two copies
+can't silently drift: a check named `# AGENTS.md in sync` whose body is
+`diff -q AGENTS.md .gatefly/AGENTS.md`.
+
 Replace the example below with your own:
 
 ```check

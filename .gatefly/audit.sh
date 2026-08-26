@@ -7,9 +7,11 @@
 # one that built) runs to answer: does that recorded "it passed" actually
 # correspond to the CURRENT code and the CURRENT checks — or is it stale?
 #
-# It catches the two common lazy/stale lies a prose claim can't:
+# It catches the common lazy/stale lies a prose claim can't:
 #   - "ran, then weakened the checks"  -> CHECKS.md hash no longer matches
 #   - "ran on old code, then changed it" -> git HEAD no longer matches
+#   - "ran, then kept editing without committing" -> worktree hash no
+#     longer matches (HEAD alone can't see uncommitted edits)
 # and the baldest one: no receipt at all -> nothing was ever run.
 #
 # What it does NOT do, stated plainly: prove the run was honest. An agent
@@ -91,8 +93,39 @@ else:
     problems.append(f"code changed since the run (recorded {recorded_head}, "
                     f"now {current_head})")
 
-# 4. Was the run against uncommitted changes? (normal for local dev, but it
-#    means the receipt isn't reproducible from a clean checkout — flag it.)
+# 4. Uncommitted work unchanged since the run? HEAD can't see edits that
+#    were never committed — the worktree hash (tracked diffs by content,
+#    untracked files by name) is what catches "passed, then kept editing".
+def _worktree_sha256():
+    # Must mirror verify.sh's computation exactly, incl. excluding the
+    # receipt file itself (written after the hash is taken).
+    status = _git(["status", "--porcelain"])
+    diff = _git(["diff", "HEAD", "--", ".", ":(exclude).gatefly/last_run.json"])
+    if status is None:
+        return None
+    status = "\n".join(l for l in status.split("\n")
+                       if ".gatefly/last_run.json" not in l)
+    material = status + "\0" + (diff or "")
+    return hashlib.sha256(material.encode("utf-8", "replace")).hexdigest()
+
+recorded_tree = receipt.get("worktree_sha256")
+if recorded_tree is None:
+    print("tree:    (receipt has no worktree binding — written by gatefly "
+          "<1.1.0; re-run verify.sh to upgrade it)")
+else:
+    current_tree = _worktree_sha256()
+    if current_tree is None:
+        print("tree:    (git unavailable — cannot compare the working tree)")
+    elif current_tree == recorded_tree:
+        print("tree:    MATCH — uncommitted state is unchanged since the run")
+    else:
+        print("tree:    STALE — the working tree changed since the recorded run")
+        problems.append("uncommitted changes differ from the ones the run saw "
+                        "(code was edited after the pass, without a commit "
+                        "moving HEAD)")
+
+# 5. Was the run against uncommitted changes at all? (normal for local dev,
+#    but it means the receipt isn't reproducible from a clean checkout.)
 if receipt.get("git_dirty"):
     print("note:    the recorded run was against a DIRTY working tree — it "
           "reflects uncommitted changes, so CI on a clean checkout is the "
