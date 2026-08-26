@@ -172,12 +172,33 @@ verifier runs `bash .gatefly/audit.sh`:
   were never committed. Don't trust the claim; re-run.
 - **MISSING** — nothing proves a run ever happened.
 
-Stated plainly so nobody over-trusts it: **the receipt is not cryptographic
-proof.** An agent with write access can forge it. The audit catches the
-*lazy and stale* lies — which are the overwhelmingly common case — and
-raises the cost of a deliberate one. The only unforgeable run is CI on a
-clean checkout, which is why the enforcement ladder ends there and not at
-the receipt.
+Stated plainly so nobody over-trusts it: **the local receipt is not
+cryptographic proof.** An agent with write access can forge it. The audit
+catches the *lazy and stale* lies — which are the overwhelmingly common
+case — and raises the cost of a deliberate one. The only unforgeable run is
+CI on a clean checkout, which is why the enforcement ladder ends there and
+not at the receipt.
+
+### ATTESTED — the receipt CI signs
+
+The CI templates close that loop: every push run uploads its
+`last_run.json` as a workflow artifact and signs it with GitHub's
+build-provenance attestation. That receipt IS cryptographically bound — to
+this repo, this workflow, and GitHub's runners — so anyone can verify that
+an exact receipt (verdict, `git_head`, `checks_sha256` and all) came from a
+real CI run rather than an author's editor:
+
+```bash
+gh run download <run-id> -R OWNER/REPO -n gatefly-receipt
+gh attestation verify last_run.json -R OWNER/REPO
+```
+
+A tampered byte fails verification; a forged receipt has no attestation at
+all. Receipts written in CI also record which run produced them (`ci.run_id`
+in the JSON), and `audit.sh` prints the exact verify commands when it sees
+one. Failed runs attest too — an attested FAIL is honest evidence, not
+something to hide. Free for public repos; private repos need a GitHub plan
+with attestations (the steps are deletable without touching the gate).
 
 ## What GateFly does NOT solve
 

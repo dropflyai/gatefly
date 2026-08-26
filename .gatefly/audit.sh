@@ -140,7 +140,17 @@ if problems:
     sys.exit(1)
 
 print("VERDICT: FRESH — the recorded PASS matches the current checks and code.")
-print("(Still not proof of honesty — see this script's header. For an "
-      "unforgeable run, check CI.)")
+ci = receipt.get("ci") or {}
+if ci.get("provider") == "github" and ci.get("run_id"):
+    print(f"(This receipt was written IN CI — run {ci.get('run_id')} of "
+          f"{ci.get('repo')}. To escalate FRESH to unforgeable, verify its "
+          f"attestation:")
+    print(f"    gh run download {ci.get('run_id')} -R {ci.get('repo')} "
+          f"-n gatefly-receipt")
+    print(f"    gh attestation verify last_run.json -R {ci.get('repo')} )")
+else:
+    print("(Still not proof of honesty — see this script's header. For an "
+          "unforgeable run, check CI: an ATTESTED receipt from the workflow "
+          "is the strongest form — see the README.)")
 sys.exit(0)
 PY
