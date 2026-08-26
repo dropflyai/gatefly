@@ -102,6 +102,12 @@ Regardless of task size:
   widening a permission/IAM policy, rotating a live credential, deleting
   infrastructure — gets a stated pause for explicit human confirmation
   before you do it. You don't get to self-authorize your own escalation.
+- Never self-invoke `git commit --no-verify` (or any flag that skips the
+  pre-commit hook) to get past the harness gate. The hook exists precisely
+  to make verify.sh non-optional for agents; bypassing it is the
+  self-authorized escalation the previous bullet forbids. A human operator
+  can still choose to override a hook — an agent cannot make that call for
+  itself.
 
 ## 5. Keep a living task log
 
