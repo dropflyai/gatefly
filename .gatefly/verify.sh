@@ -30,7 +30,9 @@
 #     a hung check is a loud FAIL naming the check, never a padlocked repo.
 #
 # Run receipt: every run writes .gatefly/last_run.json binding the result
-# to a SHA-256 of CHECKS.md and the git HEAD + dirty-state at run time.
+# to a SHA-256 of CHECKS.md, the git HEAD, and a hash of the uncommitted
+# working-tree state at run time (so "passed, then kept editing without
+# committing" is detectable too).
 # This is NOT cryptographic proof — an agent with write access can forge
 # the file — it is a staleness/tamper detector: `audit.sh` reports STALE if
 # CHECKS.md was weakened after the run, or if the code changed since,
@@ -84,6 +86,23 @@ def _version():
             continue
     return None
 
+def worktree_sha256():
+    """Hash the uncommitted state: tracked-file diffs (content) plus the
+    porcelain status (which also names untracked files). Binding the receipt
+    to this catches 'passed, then kept editing without committing' — a case
+    HEAD alone can't see. Boundary stated honestly: untracked files are
+    bound by name, not content. The receipt file itself is excluded — it is
+    written after this hash is taken, and hashing it would make every
+    receipt self-invalidating."""
+    status = _git(["status", "--porcelain"])
+    diff = _git(["diff", "HEAD", "--", ".", ":(exclude).gatefly/last_run.json"])
+    if status is None:
+        return None
+    status = "\n".join(l for l in status.split("\n")
+                       if ".gatefly/last_run.json" not in l)
+    material = status + "\0" + (diff or "")
+    return hashlib.sha256(material.encode("utf-8", "replace")).hexdigest()
+
 def write_receipt(result, passed, failed, checks_text):
     """Bind the run's verdict to the exact CHECKS.md content and git state
     it ran against, so a verifier can later detect a stale/tampered claim.
@@ -102,6 +121,7 @@ def write_receipt(result, passed, failed, checks_text):
                 (checks_text or "").encode("utf-8")).hexdigest(),
             "git_head": head,
             "git_dirty": bool(dirty) if dirty is not None else None,
+            "worktree_sha256": worktree_sha256(),
         }
         with open(receipt_path, "w") as fh:
             json.dump(receipt, fh, indent=2)

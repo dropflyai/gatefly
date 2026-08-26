@@ -1,5 +1,8 @@
 # GateFly
 
+[![verify](https://github.com/dropflyai/gatefly/actions/workflows/verify.yml/badge.svg)](https://github.com/dropflyai/gatefly/actions/workflows/verify.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 **The verification gate for AI-built software. Green must be earned, not
 asserted.**
 
@@ -32,6 +35,10 @@ declared actually ran, actually passed, and haven't been quietly gutted.
 git clone https://github.com/dropflyai/gatefly
 bash gatefly/install.sh /path/to/your/repo
 ```
+
+The target must already be a git repository (`git init` first if not) — the
+gate wires into git hooks and records git state in its receipts; the
+installer refuses politely otherwise.
 
 Then — this is the step that matters — **prove the gate is wired**:
 
@@ -83,8 +90,12 @@ Each rung catches what the one below can miss. Climb all three.
 
 **1. Local hook** (installer wires it): fast feedback, blocks the commit
 when the gate fails. Bypassable with `git commit --no-verify` — that's
-git itself, not a GateFly gap. The protocol forbids an agent from
-self-invoking it; a human can still override, same as any hook.
+git itself, not a GateFly gap. And since the hook lives inside the repo the
+agent edits (`.gatefly/hooks/pre-commit`), an agent can also just edit or
+delete it — equally easy, equally visible in the diff. The protocol forbids
+an agent from self-invoking either bypass; a human can still override, same
+as any hook. Neither bypass survives rung 2: CI runs the gate on a checkout
+the author doesn't control.
 
 **2. CI**: copy `.gatefly/ci/github-actions-verify.yml` to
 `.github/workflows/gatefly-verify.yml`. Now every PR gets an independent
@@ -151,12 +162,14 @@ receipt/audit tamper cycle on every commit and CI run.
 ## The receipt and the audit — honest boundaries
 
 `verify.sh` writes `.gatefly/last_run.json` binding PASS/FAIL to a SHA-256
-of `CHECKS.md`, the git HEAD, and the dirty state. An independent verifier
-runs `bash .gatefly/audit.sh`:
+of `CHECKS.md`, the git HEAD, and a hash of the uncommitted working-tree
+state (tracked diffs by content, untracked files by name). An independent
+verifier runs `bash .gatefly/audit.sh`:
 
-- **FRESH** — the recorded PASS matches the current checks and code.
-- **STALE** — checks or code changed after the run. Don't trust the claim;
-  re-run.
+- **FRESH** — the recorded PASS matches the current checks, HEAD, and
+  uncommitted state.
+- **STALE** — checks or code changed after the run, *including* edits that
+  were never committed. Don't trust the claim; re-run.
 - **MISSING** — nothing proves a run ever happened.
 
 Stated plainly so nobody over-trusts it: **the receipt is not cryptographic
@@ -181,15 +194,18 @@ the receipt.
 
 ## Provenance
 
-GateFly was extracted from an internal kit that DropFly's agent fleet built
-for itself and ran in production across three repos before this release:
-20+ enforced CI runs, one deliberately bad merge blocked in a negative
-test, and — the part we actually care about — one repo's `CHECKS.md` grew
-organically from 1 to 10 real checks as agents added gates for their own
-work without being told to. The two hardening fixes in v1.0.0 (fence
-truncation, per-check timeout) came out of a 36-agent adversarial audit of
-that deployment; both attacks are now permanent selftests in this repo's
-own gate.
+GateFly is the public extraction of an internal kit that DropFly's agent
+fleet built for itself and ran across three production repos before this
+release. You shouldn't take that on faith — this tool's whole thesis is
+that you shouldn't — so here is the part you can check yourself: the
+hardening fixes in v1.0.0 (fence truncation, per-check timeout) and v1.1.0
+(worktree drift) each came from a real bypass found by adversarial review
+of that deployment, and every one of those attacks is now a permanent
+selftest in this repo's own gate. Clone it and run
+`bash .gatefly/verify.sh` — the gate re-proves them on every run, and the
+[CI history](https://github.com/dropflyai/gatefly/actions) shows the same
+runs on checkouts we don't control. That's worth more than any internal
+numbers we could quote at you.
 
 ## Versioning
 

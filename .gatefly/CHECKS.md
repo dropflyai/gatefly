@@ -45,6 +45,11 @@ bash .gatefly/selftest/selftest.sh long_fence
 ```
 
 ```check
+# selftest dirty-drift: uncommitted post-run edits flip the audit to STALE
+bash .gatefly/selftest/selftest.sh dirty_drift
+```
+
+```check
 # root AGENTS.md stays byte-identical to the kit's copy
 diff -q AGENTS.md .gatefly/AGENTS.md
 ```

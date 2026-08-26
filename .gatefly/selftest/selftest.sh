@@ -12,10 +12,11 @@
 #   - a hung check blocked the commit path forever with no diagnostic.
 
 set -uo pipefail
-MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence>}"
+MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence|dirty_drift>}"
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+LOG="$(mktemp -d)"
+trap 'rm -rf "$TMP" "$LOG"' EXIT
 
 mkdir -p "$TMP/.gatefly"
 cp "$KIT/verify.sh" "$KIT/audit.sh" "$TMP/.gatefly/"
@@ -24,11 +25,11 @@ git -C "$TMP" -c user.email=selftest@gatefly.invalid -c user.name=selftest \
   commit -q --allow-empty -m fixture
 
 run_verify() {
-  (cd "$TMP" && bash .gatefly/verify.sh) > "$TMP/out.txt" 2>&1
+  (cd "$TMP" && bash .gatefly/verify.sh) > "$LOG/out.txt" 2>&1
   echo $?
 }
 
-die() { echo "SELFTEST[$MODE] FAILED: $1"; echo "--- verify.sh output ---"; cat "$TMP/out.txt" 2>/dev/null; exit 1; }
+die() { echo "SELFTEST[$MODE] FAILED: $1"; echo "--- verify.sh output ---"; cat "$LOG/out.txt" 2>/dev/null; exit 1; }
 
 case "$MODE" in
 
@@ -57,7 +58,7 @@ case "$MODE" in
     } > "$TMP/.gatefly/CHECKS.md"
     rc=$(run_verify)
     [ "$rc" = "1" ] || die "expected exit 1, got $rc (a silent green here is the exact bug this guards)"
-    grep -q "INTEGRITY FAIL" "$TMP/out.txt" || die "expected a loud INTEGRITY FAIL in the output"
+    grep -q "INTEGRITY FAIL" "$LOG/out.txt" || die "expected a loud INTEGRITY FAIL in the output"
     ;;
 
   timeout)
@@ -71,10 +72,10 @@ case "$MODE" in
       printf '```\n'
     } > "$TMP/.gatefly/CHECKS.md"
     start=$SECONDS
-    rc=$( (cd "$TMP" && GATEFLY_CHECK_TIMEOUT=2 bash .gatefly/verify.sh) > "$TMP/out.txt" 2>&1; echo $? )
+    rc=$( (cd "$TMP" && GATEFLY_CHECK_TIMEOUT=2 bash .gatefly/verify.sh) > "$LOG/out.txt" 2>&1; echo $? )
     elapsed=$(( SECONDS - start ))
     [ "$rc" = "1" ] || die "expected exit 1 on a hung check, got $rc"
-    grep -q "TIMEOUT" "$TMP/out.txt" || die "expected a TIMEOUT diagnostic naming the check"
+    grep -q "TIMEOUT" "$LOG/out.txt" || die "expected a TIMEOUT diagnostic naming the check"
     [ "$elapsed" -lt 20 ] || die "gate took ${elapsed}s — the timeout did not actually bound the run"
     ;;
 
@@ -92,14 +93,14 @@ case "$MODE" in
     rc=$(run_verify)
     [ "$rc" = "0" ] || die "expected exit 0 on a real passing check, got $rc"
     [ -f "$TMP/.gatefly/last_run.json" ] || die "no run receipt written"
-    (cd "$TMP" && bash .gatefly/audit.sh) > "$TMP/audit.txt" 2>&1 \
-      || die "audit.sh should report FRESH right after a green run: $(cat "$TMP/audit.txt")"
-    grep -q "FRESH" "$TMP/audit.txt" || die "expected FRESH verdict"
+    (cd "$TMP" && bash .gatefly/audit.sh) > "$LOG/audit.txt" 2>&1 \
+      || die "audit.sh should report FRESH right after a green run: $(cat "$LOG/audit.txt")"
+    grep -q "FRESH" "$LOG/audit.txt" || die "expected FRESH verdict"
     printf '\n' >> "$TMP/.gatefly/CHECKS.md"   # tamper after the run
-    if (cd "$TMP" && bash .gatefly/audit.sh) > "$TMP/audit2.txt" 2>&1; then
+    if (cd "$TMP" && bash .gatefly/audit.sh) > "$LOG/audit2.txt" 2>&1; then
       die "audit.sh certified a receipt whose CHECKS.md changed after the run"
     fi
-    grep -q "STALE" "$TMP/audit2.txt" || die "expected STALE verdict after tamper"
+    grep -q "STALE" "$LOG/audit2.txt" || die "expected STALE verdict after tamper"
     ;;
 
   long_fence)
@@ -119,7 +120,30 @@ case "$MODE" in
     } > "$TMP/.gatefly/CHECKS.md"
     rc=$(run_verify)
     [ "$rc" = "1" ] || die "expected exit 1 — the assertion after the inner fence must actually execute (got $rc)"
-    grep -q "INTEGRITY FAIL" "$TMP/out.txt" && die "a well-formed long fence should parse, not INTEGRITY FAIL"
+    grep -q "INTEGRITY FAIL" "$LOG/out.txt" && die "a well-formed long fence should parse, not INTEGRITY FAIL"
+    ;;
+
+  dirty_drift)
+    # HEAD can't see edits that were never committed. A green run followed
+    # by MORE uncommitted edits must flip the audit to STALE via the
+    # worktree binding — before v1.1.0 this case still read FRESH.
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# real assertion against the fixture repo\n'
+      printf 'test -d .gatefly\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    rc=$(run_verify)
+    [ "$rc" = "0" ] || die "expected exit 0 on a real passing check, got $rc"
+    (cd "$TMP" && bash .gatefly/audit.sh) > "$LOG/audit.txt" 2>&1 \
+      || die "audit.sh should report FRESH right after the run: $(cat "$LOG/audit.txt")"
+    grep -q "FRESH" "$LOG/audit.txt" || die "expected FRESH verdict before the drift"
+    echo "post-run edit, never committed" > "$TMP/drifted.txt"   # HEAD unchanged
+    if (cd "$TMP" && bash .gatefly/audit.sh) > "$LOG/audit2.txt" 2>&1; then
+      die "audit.sh certified a receipt after the working tree drifted (HEAD unchanged)"
+    fi
+    grep -q "STALE" "$LOG/audit2.txt" || die "expected STALE verdict after worktree drift"
     ;;
 
   *)
