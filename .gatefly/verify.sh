@@ -28,6 +28,9 @@
 #     (````check … ````) — longer fences may contain shorter ones.
 #   - Per-check timeout (default 300s, override with GATEFLY_CHECK_TIMEOUT):
 #     a hung check is a loud FAIL naming the check, never a padlocked repo.
+#   - Check bodies run under `bash -e`: EVERY line's failure counts, not just
+#     the last one. Without this a multi-line body silently reported the
+#     status of its final command.
 #
 # Run receipt: every run writes .gatefly/last_run.json binding the result
 # to a SHA-256 of CHECKS.md, the git HEAD, and a hash of the uncommitted
@@ -258,7 +261,19 @@ for raw in blocks:
         continue
 
     try:
-        result = subprocess.run(["bash", "-c", body], timeout=timeout_s)
+        # `-e` is load-bearing, not style. Without it bash reports only the
+        # LAST line's status, so a multi-line body whose first command fails
+        # reports PASS — the exact "green means nothing" failure this gate
+        # exists to refuse. It bit this repo's own bash-syntax check, which
+        # runs `bash -n` on five scripts: only the fifth decided the verdict.
+        #
+        # Deliberately NOT -u or -o pipefail, decided by measurement rather
+        # than taste: `-u` fails a body that echoes an optional variable, and
+        # pipefail turns the everyday `cmd | head` into exit 141 (SIGPIPE).
+        # Both would fail correct checks, and a gate that cries wolf teaches
+        # people to bypass it. A pipeline still reports its last command's
+        # status, as in any shell; a body that wants pipefail can set it.
+        result = subprocess.run(["bash", "-e", "-c", body], timeout=timeout_s)
     except subprocess.TimeoutExpired:
         print(f"  ✗ {name} — TIMEOUT after {timeout_s}s. A hung check is a "
               f"FAIL, not a wait: fix the check (no watchers, no prompts, no "

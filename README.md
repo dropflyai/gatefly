@@ -114,8 +114,20 @@ for every increment worth re-verifying — the gate grows with the work.
 Each rung catches what the one below can miss. Climb all three.
 
 **1. Local hook** (installer wires it): fast feedback, blocks the commit
-when the gate fails. Bypassable with `git commit --no-verify` — that's
-git itself, not a GateFly gap. And since the hook lives inside the repo the
+when the gate fails.
+
+Because git commits the **index**, not your working tree, the hook refuses
+to run when the two differ — a pass against files on disk would certify
+code that isn't being committed. It tells you so and does **nothing** to
+your files: stage everything (`git add -A`), set your WIP aside yourself
+(`git stash push --keep-index`), or run it anyway with
+`GATEFLY_ALLOW_DIRTY=1`, which says plainly that the result does not
+certify the commit. It deliberately does not stash on your behalf —
+doing that safely is more machinery than a hook should own, and getting it
+wrong loses uncommitted work.
+
+Bypassable with `git commit --no-verify` — that's git itself, not a
+GateFly gap. And since the hook lives inside the repo the
 agent edits (`.gatefly/hooks/pre-commit`), an agent can also just edit or
 delete it — equally easy, equally visible in the diff. The protocol forbids
 an agent from self-invoking either bypass; a human can still override, same
@@ -253,6 +265,10 @@ bash "$(git rev-parse --show-toplevel)/.gatefly/verify.sh" || exit 1
   (` ````check `) — a longer fence may contain shorter ones. This is what
   keeps a stray fence from silently truncating a check and dropping the
   assertions after it.
+- Check bodies run under `bash -e`, so **every** line's failure counts, not
+  just the last one. (Pipelines keep normal shell semantics — a body that
+  wants `pipefail` sets it itself. `-u` and `pipefail` are deliberately not
+  forced: both fail correct checks, and a gate that cries wolf gets bypassed.)
 - Every check gets 300 seconds (override: `GATEFLY_CHECK_TIMEOUT=<sec>`).
   A hung check fails loudly by name; it never padlocks your repo.
 - `verify.sh` prints each check's full command body in the output, so a

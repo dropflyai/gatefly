@@ -108,6 +108,12 @@ Regardless of task size:
   self-authorized escalation the previous bullet forbids. A human operator
   can still choose to override a hook — an agent cannot make that call for
   itself.
+- Stage everything you want verified before committing. Git commits the
+  index, so the hook refuses when your working tree and index differ — a
+  pass on files that aren't being committed would certify nothing.
+  `GATEFLY_ALLOW_DIRTY=1` exists for a human who knowingly accepts a result
+  that does not certify the commit; like `--no-verify`, an agent does not
+  get to set it for itself.
 
 ## 5. Keep a living task log
 

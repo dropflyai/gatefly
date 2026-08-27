@@ -12,7 +12,7 @@
 #   - a hung check blocked the commit path forever with no diagnostic.
 
 set -uo pipefail
-MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence|dirty_drift|doctor|trend>}"
+MODE="${1:?usage: selftest.sh <fail_first|truncation|timeout|green_and_audit|long_fence|dirty_drift|doctor|trend|every_line>}"
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 LOG="$(mktemp -d)"
@@ -287,6 +287,107 @@ case "$MODE" in
     printf '%s' "$out_md" | grep -q "GateFly — check coverage" || die "markdown mode lost its heading"
     printf '%s' "$out_md" | grep -q "never fails a build" \
       || die "markdown mode must state that this is advisory"
+    ;;
+
+  every_line)
+    # EVERY line of a check body counts, not just the last. Before v2.0.0
+    # bodies ran as `bash -c`, so `false` followed by anything successful
+    # reported PASS — including in this repo's own bash-syntax check.
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# first line fails, last line succeeds\n'
+      printf 'false\n'
+      printf 'true\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    rc=$(run_verify)
+    [ "$rc" = "1" ] || die "a body whose FIRST line fails reported pass (exit $rc) — the masking bug is back"
+    grep -q "0 passed, 1 failed" "$LOG/out.txt" \
+      || die "expected the check to be counted as failed:\n$(cat "$LOG/out.txt")"
+
+    # The other half of the contract: legitimate bodies must NOT start
+    # failing. These are the idioms that -u and pipefail would break, and
+    # breaking them would teach people to bypass the gate — so they are
+    # asserted, not assumed.
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# guarded miss, optional var, and a pipe into head\n'
+      printf 'grep -q ZZZ_DOES_NOT_EXIST .gatefly/CHECKS.md || echo "handled, not fatal"\n'
+      printf 'echo "optional=${GATEFLY_NOT_SET_ANYWHERE:-}"\n'
+      printf 'yes | head -2 > /dev/null\n'
+      printf 'true\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    rc=$(run_verify)
+    [ "$rc" = "0" ] || die "a legitimate body failed (exit $rc) — over-strict flags cause false failures:\n$(cat "$LOG/out.txt")"
+    ;;
+
+  staged_only)
+    # git commits the INDEX. Before v2.0.0 the hook ran the gate against the
+    # WORKING TREE, so staging a broken file and fixing it on disk produced a
+    # green gate on code that was never run. The hook must refuse to certify
+    # what it cannot verify — and must never modify the user's files doing it.
+    cp "$KIT/hooks/pre-commit" "$TMP/.gatefly/hooks/pre-commit" 2>/dev/null \
+      || { mkdir -p "$TMP/.gatefly/hooks"; cp "$KIT/hooks/pre-commit" "$TMP/.gatefly/hooks/pre-commit"; }
+    chmod +x "$TMP/.gatefly/hooks/pre-commit"
+    git -C "$TMP" config core.hooksPath .gatefly/hooks
+    gc() { git -C "$TMP" -c user.email=selftest@gatefly.invalid -c user.name=selftest "$@"; }
+    {
+      printf '# fixture checks\n\n'
+      printf '```check\n'
+      printf '# the real check\n'
+      printf 'bash subject.sh\n'
+      printf '```\n'
+    } > "$TMP/.gatefly/CHECKS.md"
+    printf 'exit 0\n' > "$TMP/subject.sh"
+    printf 'wip\n' > "$TMP/notes.txt"
+    gc add -A >/dev/null 2>&1
+    gc commit -q -m baseline >/dev/null 2>&1 || die "fixture baseline commit failed"
+    base_n="$(gc rev-list --count HEAD)"
+
+    # Stage broken, fix on disk — the exact reproduction.
+    printf 'exit 1\n' > "$TMP/subject.sh"
+    gc add subject.sh >/dev/null 2>&1
+    printf 'exit 0\n' > "$TMP/subject.sh"
+    printf 'PRECIOUS WIP\n' >> "$TMP/notes.txt"
+    before="$(shasum "$TMP/subject.sh" "$TMP/notes.txt" | shasum)"
+
+    gc commit -m "must be refused" > "$LOG/h1.txt" 2>&1
+    [ "$(gc rev-list --count HEAD)" = "$base_n" ] \
+      || die "a commit was created whose staged content the gate never ran:\n$(cat "$LOG/h1.txt")"
+    grep -q "cannot verify what you are committing" "$LOG/h1.txt" \
+      || die "expected the hook to say it cannot verify the commit:\n$(cat "$LOG/h1.txt")"
+
+    # And it must have touched NOTHING. The first attempt at this fix stashed
+    # for the user and destroyed an on-disk edit; refusing is the honest
+    # failure, and this assertion is what keeps it honest.
+    after="$(shasum "$TMP/subject.sh" "$TMP/notes.txt" | shasum)"
+    [ "$before" = "$after" ] || die "the hook MODIFIED the working tree (data loss risk)"
+    [ "$(cat "$TMP/subject.sh")" = "exit 0" ] || die "the on-disk fix was lost"
+    grep -q "PRECIOUS WIP" "$TMP/notes.txt" || die "unstaged work was lost"
+
+    # The documented escape hatch runs anyway, labelled honestly.
+    GATEFLY_ALLOW_DIRTY=1 gc commit -m "dirty allowed" > "$LOG/h2.txt" 2>&1
+    [ "$(gc rev-list --count HEAD)" = "$((base_n + 1))" ] \
+      || die "GATEFLY_ALLOW_DIRTY=1 did not allow the commit:\n$(cat "$LOG/h2.txt")"
+    grep -q "does not certify the commit" "$LOG/h2.txt" \
+      || die "the dirty escape hatch must say the result does not certify the commit"
+
+    # With everything staged the gate is authoritative again: bad blocked...
+    printf 'exit 1\n' > "$TMP/subject.sh"
+    gc add -A >/dev/null 2>&1
+    gc commit -m "all staged, broken" > "$LOG/h3.txt" 2>&1
+    [ "$(gc rev-list --count HEAD)" = "$((base_n + 1))" ] \
+      || die "a failing gate did not block a fully-staged commit:\n$(cat "$LOG/h3.txt")"
+    # ...and good allowed.
+    printf 'exit 0\n' > "$TMP/subject.sh"
+    gc add -A >/dev/null 2>&1
+    gc commit -m "all staged, good" > "$LOG/h4.txt" 2>&1
+    [ "$(gc rev-list --count HEAD)" = "$((base_n + 2))" ] \
+      || die "a passing gate blocked a clean commit:\n$(cat "$LOG/h4.txt")"
+    [ "$(gc show HEAD:subject.sh)" = "exit 0" ] || die "the wrong content was committed"
     ;;
 
   *)
