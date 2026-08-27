@@ -16,6 +16,9 @@ bash -n .gatefly/verify.sh
 bash -n .gatefly/audit.sh
 bash -n .gatefly/hooks/pre-commit
 bash -n .gatefly/selftest/selftest.sh
+bash -n .gatefly/trend.sh
+bash -n .gatefly/doctor.sh
+bash -n docs/incidents/repro-2026-08-26.sh
 bash -n install.sh
 ```
 

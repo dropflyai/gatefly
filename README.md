@@ -352,6 +352,26 @@ with attestations (the steps are deletable without touching the gate).
 - **A rogue author with admin rights and no branch protection.** That's
   what rung 3 is for. Wire it.
 
+## When this tool failed at its own job
+
+In August 2026 GateFly shipped two defects that let it report green on code
+it never ran — one in the check runner, one in the commit hook — and its own
+13-check gate passed on every release for four weeks. Both were found by
+reviewers whose instructions were to break it.
+
+**[Read the incident report](docs/incidents/2026-08-26-our-own-gate-said-green.md).**
+`v1` is deliberately frozen at the defective code, so you can reproduce both
+failures and watch v2 refuse them, in about ninety seconds:
+
+```bash
+bash docs/incidents/repro-2026-08-26.sh v1   # both defects fire
+bash docs/incidents/repro-2026-08-26.sh v2   # both are refused
+```
+
+It is the most useful thing in this repository. A verification tool that has
+never published its own failure is asking for exactly the trust it tells you
+not to extend.
+
 ## Provenance
 
 GateFly is the public extraction of an internal kit that DropFly's agent
