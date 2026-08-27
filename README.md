@@ -104,7 +104,7 @@ for every increment worth re-verifying — the gate grows with the work.
 | `.gatefly/TASK_LOG.md` | Cross-session task tracker (fallback if your repo has none) |
 | `.gatefly/hooks/pre-commit` | Local enforcement — blocks the commit if the gate fails |
 | `.gatefly/ci/github-actions-verify.yml` | CI enforcement template |
-| `action.yml` | The GitHub Action — `uses: dropflyai/gatefly@v1`, one step |
+| `action.yml` | The GitHub Action — `uses: dropflyai/gatefly@v2`, one step |
 | `.gatefly/doctor.sh` | Audits the *installation* — is every rung of the ladder actually wired? |
 | `.gatefly/trend.sh` | Advisory report — is the check file keeping pace with the repo? |
 | `install.sh` | Safe installer — refuses to clobber existing hooks or installs |
@@ -139,16 +139,22 @@ the author doesn't control.
 ```yaml
 - uses: actions/checkout@v4
 # install your deps here if your checks need them (npm ci, pip install…)
-- uses: dropflyai/gatefly@v1
+- uses: dropflyai/gatefly@v2
   with:
     attest: 'true'           # needs id-token + attestations write permissions
     coverage-report: 'true'  # advisory trend in the job summary (wants fetch-depth: 0)
 ```
 
-`@v1` floats: it follows the latest v1.x so you get fixes without editing
-workflows, and it never moves across a major. Pin `@v1.3.0` instead if you
+`@v2` floats: it follows the latest v2.x so you get fixes without editing
+workflows, and it never moves across a major. Pin `@v2.0.0` instead if you
 want the reference frozen, or a full commit SHA if your policy requires
 immutability.
+
+**On v1:** `@v1` still resolves, frozen at v1.5.0, and **you should move off
+it.** v1 reports a check as passing when a multi-line body's first command
+failed, and its pre-commit hook can certify code that isn't the code being
+committed. Both are fixed in v2.0.0; see the CHANGELOG for the two
+one-line migrations.
 
 Now every PR gets an independent run of the gate on a clean checkout the
 author doesn't control. The action runs **your** repo's `.gatefly/verify.sh`

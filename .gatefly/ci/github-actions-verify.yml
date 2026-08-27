@@ -35,6 +35,10 @@
 #       node-version: '20'
 #   - run: npm ci
 #
+# Prefer the one-step action over copying this file:
+#   - uses: dropflyai/gatefly@v2
+# This template exists for anyone who would rather own their own YAML.
+#
 # ATTESTED receipts (the last two steps): the run's last_run.json is
 # uploaded as an artifact and signed with GitHub's build-provenance
 # attestation, making the receipt itself unforgeable — anyone can prove it

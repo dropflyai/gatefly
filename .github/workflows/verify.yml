@@ -28,7 +28,7 @@ jobs:
           fetch-depth: 0   # the coverage report needs real history
       # Dogfood: this repo gates itself through its own published action
       # (./ = this checkout), so a broken action.yml breaks OUR ci first.
-      # Adopters write: uses: dropflyai/gatefly@v1
+      # Adopters write: uses: dropflyai/gatefly@v2
       - name: Run the GateFly gate
         uses: ./
         with:
