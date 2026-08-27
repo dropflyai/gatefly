@@ -129,7 +129,7 @@ Done copying. GateFly is NOT proven live yet — finish these steps:
      "Also read .gatefly/AGENTS.md before any build/engineering task."
 
 4. CI (the enforcement that can't be bypassed locally). One step:
-     - uses: dropflyai/gatefly@v1
+     - uses: dropflyai/gatefly@v2
    or copy the template:
      cp .gatefly/ci/github-actions-verify.yml .github/workflows/gatefly-verify.yml
    then require the "verify" check in branch protection — INCLUDING

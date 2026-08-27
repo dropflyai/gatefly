@@ -141,7 +141,7 @@ if [ -n "$ci_file" ]; then
   fi
 else
   say_fail "no CI workflow runs the gate — nothing re-runs it outside your machine" \
-           "add: - uses: dropflyai/gatefly@v1   (or copy .gatefly/ci/github-actions-verify.yml)"
+           "add: - uses: dropflyai/gatefly@v2   (or copy .gatefly/ci/github-actions-verify.yml)"
 fi
 
 echo ""

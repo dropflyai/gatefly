@@ -37,14 +37,17 @@ first.
 2. `bash .gatefly/verify.sh` → exit 0, and CI green on the merge commit.
 3. Annotated tag: `git tag -a vX.Y.Z -m "…" && git push origin vX.Y.Z`,
    then `gh release create vX.Y.Z`.
-4. **Re-point the floating major tag** so `uses: dropflyai/gatefly@v1`
-   picks up the release:
+4. **Re-point the floating tag for THAT major only.** A release of vX.Y.Z
+   moves `vX` and nothing else:
    ```
-   git tag -f -a v1 -m "GateFly v1 — floating major tag, currently vX.Y.Z" "$(git rev-parse vX.Y.Z^{commit})"
-   git push -f origin v1
+   git tag -f -a vX -m "GateFly vX — floating major tag, currently vX.Y.Z" "$(git rev-parse vX.Y.Z^{commit})"
+   git push -f origin vX
    ```
    Point it at the **commit**, not at the annotated tag object, or you get
-   a nested tag.
+   a nested tag. **Never advance an older major's tag across a breaking
+   change** — someone pinned to `@v1` asked not to receive v2, and moving it
+   would hand them the break they opted out of. Older floating tags stay
+   frozen at their last release in that line.
 5. Sanity-check the consumer's view, which is the only one that matters:
    `git clone --depth 1 --branch v1 <repo>` and confirm `action.yml` is
    there and lints clean.
